@@ -52,3 +52,6 @@ vscpl1drv-can4vscp.so.*
 
 #Ignore vscode AI rules
 .github/instructions/codacy.instructions.md
+
+# Codacy tooling
+.codacy/
