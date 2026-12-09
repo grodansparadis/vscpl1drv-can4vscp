@@ -623,15 +623,15 @@ openUdpListener(uint16_t port, uint16_t *pPort)
 
 // Read datagrams until one starts with prefix or timeoutMs passes
 static bool
-waitForDatagram(int sock, const char *prefix, std::string *pLine, int timeoutMs)
+waitForDatagram(int sock, const std::string &prefix, std::string *pLine, int timeoutMs)
 {
   for (int waited = 0; waited < timeoutMs; waited += 200) {
     char buf[1024];
-    const ssize_t n = recv(sock, buf, sizeof(buf) - 1, 0);
+    const ssize_t n = recv(sock, buf, sizeof(buf), 0);
     if (n > 0) {
-      buf[n] = 0;
-      if (0 == strncmp(buf, prefix, strlen(prefix))) {
-        *pLine = buf;
+      const std::string line(buf, (size_t) n);
+      if (0 == line.compare(0, prefix.size(), prefix)) {
+        *pLine = line;
         return true;
       }
     }

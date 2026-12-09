@@ -92,10 +92,15 @@ public:
     }
 
     for (struct addrinfo *p = pres; NULL != p; p = p->ai_next) {
+      // The address must fit in m_addr
+      if ((NULL == p->ai_addr) || (p->ai_addrlen > sizeof(m_addr))) {
+        continue;
+      }
       m_sock = ::socket(p->ai_family, p->ai_socktype, p->ai_protocol);
       if (isSocketValid()) {
-        memcpy(&m_addr, p->ai_addr, p->ai_addrlen);
-        m_addrlen = (socklen_t) p->ai_addrlen;
+        const size_t lenAddr = (size_t) p->ai_addrlen;
+        memcpy(&m_addr, p->ai_addr, (lenAddr < sizeof(m_addr)) ? lenAddr : sizeof(m_addr));
+        m_addrlen = (socklen_t) lenAddr;
         break;
       }
     }

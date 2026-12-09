@@ -26,6 +26,8 @@
 #include "can4vscp-serial-speed.h"
 #include "dlldrvobj.h"
 #include <cstdarg>
+#include <errno.h>
+#include <stdlib.h>
 #include <crc8.h>
 #include <ctype.h>
 #include <stdio.h>
@@ -608,9 +610,16 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
       target             = target.substr(0, colon);
     }
     if (!port.empty()) {
-      const int portval = atoi(port.c_str());
-      if ((portval > 0) && (portval < 65536)) {
+      // Only a plain number in the range 1-65535 is accepted
+      char *pEnd          = NULL;
+      errno               = 0;
+      const long portval  = strtol(port.c_str(), &pEnd, 10);
+      const bool bNumeric = (0 == errno) && (NULL != pEnd) && ('\0' == *pEnd);
+      if (bNumeric && (portval > 0) && (portval <= 65535)) {
         logConfig.udpPort = (uint16_t) portval;
+      }
+      else {
+        m_log->warn("[vscpl1drv-can4vscp] Invalid UDP debug port '{}', using {}", port, logConfig.udpPort);
       }
     }
     if (!target.empty()) {
