@@ -78,7 +78,7 @@ uint16_t can4vscp_buildFrame(uint8_t *pbuf,
   pbuf[pos++] = channel;
   crc8(&crc, channel);
 
-  // Sequency number
+  // Sequence number
   pos += can4vscp_addWithEscape(pbuf + pos, seq, &crc);
 
   // Size of payload

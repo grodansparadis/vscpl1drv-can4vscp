@@ -53,8 +53,6 @@ Ccan4vscpApp::Ccan4vscpApp()
     {
         m_socketcanArray[i] = NULL;
     }
-
-    UNLOCK_MUTEX(m_drvobjMutex);
 }
 
 Ccan4vscpApp::~Ccan4vscpApp()
@@ -66,14 +64,9 @@ Ccan4vscpApp::~Ccan4vscpApp()
 
         if (NULL != m_socketcanArray[i])
         {
-            CCan4VSCPObj *pCAN232Obj = getDriverObject(i);
-
-            if (NULL != pCAN232Obj)
-            {
-                pCAN232Obj->close();
-                delete m_socketcanArray[i];
-                m_socketcanArray[i] = NULL;
-            }
+            m_socketcanArray[i]->close();
+            delete m_socketcanArray[i];
+            m_socketcanArray[i] = NULL;
         }
     }
 
@@ -203,7 +196,7 @@ CanalClose(long handle)
 {
     CCan4VSCPObj *pObj = theApp.getDriverObject(handle);
     if (NULL == pObj)
-        return 0;
+        return CANAL_ERROR_PARAMETER;
 
     pObj->close();
     theApp.removeDriverObject(handle);
@@ -231,7 +224,7 @@ CanalSend(long handle, PCANALMSG pCanalMsg)
     CCan4VSCPObj *pdrvObj = theApp.getDriverObject(handle);
 
     if (NULL == pdrvObj)
-        return 0;
+        return CANAL_ERROR_PARAMETER;
     return pdrvObj->writeMsg(pCanalMsg);
 }
 
@@ -245,7 +238,7 @@ CanalBlockingSend(long handle, PCANALMSG pCanalMsg, unsigned long to)
     CCan4VSCPObj *pdrvObj = theApp.getDriverObject(handle);
 
     if (NULL == pdrvObj)
-        return 0;
+        return CANAL_ERROR_PARAMETER;
     return pdrvObj->writeMsgBlocking(pCanalMsg, to);
 }
 
@@ -259,7 +252,7 @@ CanalReceive(long handle, PCANALMSG pCanalMsg)
     CCan4VSCPObj *pdrvObj = theApp.getDriverObject(handle);
 
     if (NULL == pdrvObj)
-        return 0;
+        return CANAL_ERROR_PARAMETER;
     return pdrvObj->readMsg(pCanalMsg);
 }
 
@@ -273,7 +266,7 @@ CanalBlockingReceive(long handle, PCANALMSG pCanalMsg, unsigned long to)
     CCan4VSCPObj *pdrvObj = theApp.getDriverObject(handle);
 
     if (NULL == pdrvObj)
-        return 0;
+        return CANAL_ERROR_PARAMETER;
     return pdrvObj->readMsgBlocking(pCanalMsg, to);
 }
 
@@ -301,7 +294,7 @@ CanalGetStatus(long handle, PCANALSTATUS pCanalStatus)
     CCan4VSCPObj *pdrvObj = theApp.getDriverObject(handle);
 
     if (NULL == pdrvObj)
-        return 0;
+        return CANAL_ERROR_PARAMETER;
     return pdrvObj->getStatus(pCanalStatus);
 }
 
@@ -315,7 +308,7 @@ CanalGetStatistics(long handle, PCANALSTATISTICS pCanalStatistics)
     CCan4VSCPObj *pdrvObj = theApp.getDriverObject(handle);
 
     if (NULL == pdrvObj)
-        return 0;
+        return CANAL_ERROR_PARAMETER;
     return pdrvObj->getStatistics(pCanalStatistics);
 }
 
@@ -329,7 +322,7 @@ CanalSetFilter(long handle, unsigned long filter)
     CCan4VSCPObj *pdrvObj = theApp.getDriverObject(handle);
 
     if (NULL == pdrvObj)
-        return 0;
+        return CANAL_ERROR_PARAMETER;
     return pdrvObj->setFilter(filter);
 }
 
@@ -343,7 +336,7 @@ CanalSetMask(long handle, unsigned long mask)
     CCan4VSCPObj *pdrvObj = theApp.getDriverObject(handle);
 
     if (NULL == pdrvObj)
-        return 0;
+        return CANAL_ERROR_PARAMETER;
     return pdrvObj->setMask(mask);
 }
 
@@ -402,5 +395,5 @@ CanalGetVendorString(void)
 extern "C" const char *
 CanalGetDriverInfo(void)
 {
-    return CANAL_DLL_VENDOR;
+    return DRIVERINFO;
 }

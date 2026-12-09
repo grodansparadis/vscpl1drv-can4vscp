@@ -112,7 +112,7 @@ extern "C" int CanalClose( long handle )
 #endif
 {
 	CCan4VSCPObj *pdrvObj =  theApp->getDriverObject( handle );
-	if ( NULL == pdrvObj ) return 0;
+	if ( NULL == pdrvObj ) return CANAL_ERROR_PARAMETER;
 	pdrvObj->close();
 	theApp->removeDriverObject( handle );
 	
@@ -145,7 +145,7 @@ extern "C" int CanalSend( long handle, PCANALMSG pCanalMsg  )
 #endif
 {
 	CCan4VSCPObj *pdrvObj =  theApp->getDriverObject( handle );
-	if ( NULL == pdrvObj ) return 0;
+	if ( NULL == pdrvObj ) return CANAL_ERROR_PARAMETER;
 	return pdrvObj->writeMsg( pCanalMsg );
 }
 
@@ -156,11 +156,11 @@ extern "C" int CanalSend( long handle, PCANALMSG pCanalMsg  )
 #ifdef WIN32
 extern "C" int WINAPI EXPORT CanalBlockingSend( long handle, PCANALMSG pCanalMsg, unsigned long timeout )
 #else
-extern "C" int CanalBlockingSend( long handle, PCANALMSG pCanalMsg  )
+extern "C" int CanalBlockingSend( long handle, PCANALMSG pCanalMsg, unsigned long timeout )
 #endif
 {
     CCan4VSCPObj *pdrvObj =  theApp->getDriverObject( handle );
-    if ( NULL == pdrvObj ) return 0;
+    if ( NULL == pdrvObj ) return CANAL_ERROR_PARAMETER;
     return pdrvObj->writeMsgBlocking( pCanalMsg, timeout );
 }
 
@@ -175,7 +175,7 @@ extern "C" int CanalReceive( long handle, PCANALMSG pCanalMsg  )
 #endif
 {
 	CCan4VSCPObj *pdrvObj =  theApp->getDriverObject( handle );
-	if ( NULL == pdrvObj ) return 0;
+	if ( NULL == pdrvObj ) return CANAL_ERROR_PARAMETER;
 
 	return pdrvObj->readMsg( pCanalMsg );
 }
@@ -191,7 +191,7 @@ extern "C" int CanalBlockingReceive( long handle, PCANALMSG pCanalMsg, unsigned 
 #endif
 {
 	CCan4VSCPObj *pdrvObj =  theApp->getDriverObject( handle );
-	if ( NULL == pdrvObj ) return 0;
+	if ( NULL == pdrvObj ) return CANAL_ERROR_PARAMETER;
 	return pdrvObj->readMsgBlocking( pCanalMsg, timeout );
 }
 
@@ -222,7 +222,7 @@ extern "C" int CanalGetStatus( long handle, PCANALSTATUS pCanalStatus  )
 #endif
 {
 	CCan4VSCPObj *pdrvObj =  theApp->getDriverObject( handle );
-	if ( NULL == pdrvObj ) return 0;
+	if ( NULL == pdrvObj ) return CANAL_ERROR_PARAMETER;
 	return pdrvObj->getStatus( pCanalStatus );
 }
 
@@ -237,7 +237,7 @@ extern "C" int CanalGetStatistics( long handle, PCANALSTATISTICS pCanalStatistic
 #endif
 {
 	CCan4VSCPObj *pdrvObj =  theApp->getDriverObject( handle );
-	if ( NULL == pdrvObj ) return 0;
+	if ( NULL == pdrvObj ) return CANAL_ERROR_PARAMETER;
 	return pdrvObj->getStatistics( pCanalStatistics );
 }
 
@@ -252,7 +252,7 @@ extern "C" int CanalSetFilter( long handle, unsigned long filter )
 #endif
 {
 	CCan4VSCPObj *pdrvObj =  theApp->getDriverObject( handle );
-	if ( NULL == pdrvObj ) return 0;
+	if ( NULL == pdrvObj ) return CANAL_ERROR_PARAMETER;
 	return pdrvObj->setFilter( filter );
 }
 
@@ -267,7 +267,7 @@ extern "C" int CanalSetMask( long handle, unsigned long mask )
 #endif
 {
 	CCan4VSCPObj *pdrvObj =  theApp->getDriverObject( handle );
-	if ( NULL == pdrvObj ) return 0;
+	if ( NULL == pdrvObj ) return CANAL_ERROR_PARAMETER;
 	return pdrvObj->setMask( mask );
 }
 
@@ -338,7 +338,7 @@ extern "C" const char * CanalGetVendorString( void )
 #ifdef WIN32
 extern "C" const char * WINAPI EXPORT CanalGetDriverInfo( void )
 #else
-extern "C" const char * CanalGetReceiveHandle( void )
+extern "C" const char * CanalGetDriverInfo( void )
 #endif
 {
 	return DRIVERINFO;

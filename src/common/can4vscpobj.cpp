@@ -17,7 +17,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this file see the file COPYING.  If not, write to
 // the Free Software Foundation, 59 Temple Place - Suite 330,
-// Boston, MA 02111-1307, USA.620
+// Boston, MA 02111-1307, USA.
 //
 
 
@@ -336,10 +336,11 @@ CCan4VSCPObj::CCan4VSCPObj()
 
 #ifdef WIN32
 
-  m_pdeviceName = "COM1"; // Set default device name
+  strcpy(m_deviceName, "COM1"); // Set default device name
+  m_nComPort = 1;
 
-  m_hTreadReceive  = 0;
-  m_hTreadTransmit = 0;
+  m_hThreadReceive  = 0;
+  m_hThreadTransmit = 0;
 
   m_receiveDataEvent = NULL;
 
@@ -363,7 +364,7 @@ CCan4VSCPObj::CCan4VSCPObj()
 
 #else
 
-  m_pdeviceName = "/dev/ttyUSB0"; // Set default device name
+  strcpy(m_deviceName, "/dev/ttyUSB0"); // Set default device name
 
   pthread_mutex_init(&m_can4vscpMutex, NULL);
   pthread_mutex_init(&m_receiveMutex, NULL);
@@ -527,9 +528,9 @@ CCan4VSCPObj::cleanup()
 //  0  - Disable reopen.
 //  1  - Enable reopen.
 //
-// bit 8
+// bit 7
 // =====
-//  0  - Try to continue even if errors occurs.
+//  0  - Try to continue even if errors occur.
 //  1  - Strict mode. Give up on all errors.
 //
 
@@ -539,10 +540,6 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
   int rv;
   char szDrvParams[PATH_MAX] = { 0 }; // Driver config string
   char *p                    = NULL;
-  #ifdef WIN32
-  int nComPort = 1; // Default COM port for Windows
-  #endif
-
   spdlog::debug("[vscpl1drv-can4vscp] Opening CAN4VSCP driver with config: {}", pConfig ? pConfig : "NULL");
 
   cmdResponseMsg Msg;
@@ -550,9 +547,9 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
   m_initFlag = flags;
 
   // Enable strict mode if asked to
-  if (flags & CAN4VSCP_FLAG_ENABLE_STRICT) {
+  m_bStrict = (0 != (flags & CAN4VSCP_FLAG_ENABLE_STRICT));
+  if (m_bStrict) {
     spdlog::debug("[vscpl1drv-can4vscp] Strict mode enabled.");
-    m_bStrict = true;
   }
 
   m_RxMsgState    = INCOMING_STATE_NONE;
@@ -561,21 +558,21 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
   // Save configuration string & set default values
 #ifdef WIN32
   if (NULL != pConfig) {
-    strncpy(szDrvParams, pConfig, MAX_PATH);
+    strncpy(szDrvParams, pConfig, sizeof(szDrvParams) - 1);
     spdlog::debug("[vscpl1drv-can4vscp] Using driver config string: {}", szDrvParams);
   }
   else {
-    strncpy(szDrvParams, "COM1;0", MAX_PATH); // Use default port
+    strncpy(szDrvParams, "COM1;0", sizeof(szDrvParams) - 1); // Use default port
     spdlog::debug("[vscpl1drv-can4vscp] Using default driver config string: {}", szDrvParams);
   }
   strupr(szDrvParams);
 #else
   if (NULL != pConfig) {
-    strncpy(szDrvParams, pConfig, PATH_MAX);
+    strncpy(szDrvParams, pConfig, sizeof(szDrvParams) - 1);
     spdlog::debug("[vscpl1drv-can4vscp] Using driver config string: {}", szDrvParams);
   }
   else {
-    strncpy(szDrvParams, "/dev/ttyUSB0;0", PATH_MAX); // Use default port
+    strncpy(szDrvParams, "/dev/ttyUSB0;0", sizeof(szDrvParams) - 1); // Use default port
     spdlog::debug("[vscpl1drv-can4vscp] Using default driver config string: {}", szDrvParams);
   }
 #endif
@@ -590,7 +587,7 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
   m_stat.cntBusWarnings = 0;
   m_stat.cntOverruns    = 0;
 
-  // if open we have noting to do
+  // if open we have nothing to do
   if (m_bRun) {
     spdlog::debug("[vscpl1drv-can4vscp] Driver already running, open operation skipped.");
     return CANAL_ERROR_SUCCESS;
@@ -598,19 +595,21 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
 
   // Serial port
 #ifdef WIN32
-  nComPort = 1; // Default com port
+  m_nComPort = 1; // Default com port
 #endif
   char *pCursor = szDrvParams;
   p             = nextConfigToken(&pCursor);
   if ((NULL != p) && *p) {
+    // Copy: szDrvParams is local to this function
+    strncpy(m_deviceName, p, sizeof(m_deviceName) - 1);
+    m_deviceName[sizeof(m_deviceName) - 1] = 0;
 #ifdef WIN32
     if (NULL != (p = strstr(p, "COM"))) {
-      nComPort = atoi(p + 3);
-      spdlog::debug("[vscpl1drv-can4vscp] Using COM port: {}", nComPort);
+      m_nComPort = atoi(p + 3);
+      spdlog::debug("[vscpl1drv-can4vscp] Using COM port: {}", m_nComPort);
     }
 #else
-    m_pdeviceName = p;
-    spdlog::debug("[vscpl1drv-can4vscp] Using device name: {}", m_pdeviceName);
+    spdlog::debug("[vscpl1drv-can4vscp] Using device name: {}", m_deviceName);
 #endif
   }
 
@@ -683,7 +682,7 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
 #else
     spdlog::debug("[vscpl1drv-can4vscp] Setting CAN4VSCP mode on serial interface.");
     m_com.comm_puts((char *) "\r", 1, true);
-    m_com.comm_puts((char *) "\r\n", 1, true);
+    m_com.comm_puts((char *) "\r\n", 2, true);
     m_com.comm_puts((char *) "set mode vscp\r\n", 15,
                     true); // In case of garbage in queue
     SLEEP(100);
@@ -697,7 +696,7 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
         if (cnt > 0) {
           str += c;
         }
-        else if (cnt < 0) {
+        else if ((cnt < 0) && (EAGAIN != errno)) {
           spdlog::error("Read char error [{}]", c);
         }
       }
@@ -720,7 +719,7 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
   // Start write thread
   DWORD threadId;
   if (NULL ==
-      (m_hTreadTransmit = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE) workThreadTransmit, this, 0, &threadId))) {
+      (m_hThreadTransmit = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE) workThreadTransmit, this, 0, &threadId))) {
     // Failure
     close();
     spdlog::error("[vscpl1drv-can4vscp] Failed to create CAN4VSCP write thread.");
@@ -729,7 +728,7 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
 
   // Start read thread
   if (NULL ==
-      (m_hTreadReceive = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE) workThreadReceive, this, 0, &threadId))) {
+      (m_hThreadReceive = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE) workThreadReceive, this, 0, &threadId))) {
     // Failure
     close();
     spdlog::error("[vscpl1drv-can4vscp] Failed to create CAN4VSCP read thread.");
@@ -738,28 +737,33 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
 
 #else // LINUX
 
-  //----------------------------------------------------------------------
-  //	Acquire mutex
-  //----------------------------------------------------------------------
   pthread_attr_t thread_attr;
   pthread_attr_init(&thread_attr);
-  pthread_mutex_init(&m_can4vscpObjMutex, NULL);
 
-  // Create the log transmit thread.
+  // Create the transmit thread.
   if (pthread_create(&m_threadIdTransmit, &thread_attr, workThreadTransmit, this)) {
-
     spdlog::error("[vscpl1drv-can4vscp] Unable to create can4vscpdrv write thread.");
+    pthread_attr_destroy(&thread_attr);
+    m_bRun = false;
+    m_com.close();
+    return CANAL_ERROR_INIT_FAIL;
   }
-  else {
-    spdlog::debug("[vscpl1drv-can4vscp] CAN4VSCP write thread created successfully.");
-  }
+  spdlog::debug("[vscpl1drv-can4vscp] CAN4VSCP write thread created successfully.");
+
   // Create the receive thread.
   if (pthread_create(&m_threadIdReceive, &thread_attr, workThreadReceive, this)) {
     spdlog::error("[vscpl1drv-can4vscp] Unable to create can4vscpdrv receive thread.");
+    pthread_attr_destroy(&thread_attr);
+    m_bRun = false;
+    semaphorePost(&m_transmitDataGetSem);
+    semaphorePost(&m_transmitAckNackSem);
+    pthread_join(m_threadIdTransmit, NULL);
+    m_com.close();
+    return CANAL_ERROR_INIT_FAIL;
   }
-  else {
-    spdlog::debug("[vscpl1drv-can4vscp] CAN4VSCP receive thread created successfully.");
-  }
+  spdlog::debug("[vscpl1drv-can4vscp] CAN4VSCP receive thread created successfully.");
+
+  pthread_attr_destroy(&thread_attr);
 
   // We are open
   m_bOpen = true;
@@ -948,7 +952,7 @@ CCan4VSCPObj::close(void)
 
   // Wait for transmit thread to terminate
   while (true) {
-    GetExitCodeThread(m_hTreadTransmit, &rv);
+    GetExitCodeThread(m_hThreadTransmit, &rv);
     if (STILL_ACTIVE != rv)
       break;
     SLEEP(1);
@@ -956,7 +960,7 @@ CCan4VSCPObj::close(void)
 
   // Wait for receive thread to terminate
   while (true) {
-    GetExitCodeThread(m_hTreadReceive, &rv);
+    GetExitCodeThread(m_hThreadReceive, &rv);
     if (STILL_ACTIVE != rv)
       break;
     SLEEP(1);
@@ -969,7 +973,7 @@ CCan4VSCPObj::close(void)
 #endif
 
   // Close the com port if its open
-  if (m_com.isOpen()) {
+  if (isPortOpen()) {
     spdlog::debug("[vscpl1drv-can4vscp] Closing driver: Closing channel.");
     m_com.close();
     spdlog::debug("[vscpl1drv-can4vscp] Closing driver: Channel closed.");
@@ -1064,12 +1068,10 @@ CCan4VSCPObj::OpenSerialInterface(void)
 
 
 #ifdef WIN32
-  int nComPort = 1; // COM1 is default
-  char szDrvParams[MAX_PATH];
-  DWORD baud = 115200;
+  int nComPort = m_nComPort;
+  DWORD baud   = 115200;
 #else
-  char szDrvParams[PATH_MAX];
-  strncpy(szDrvParams, "/dev/ttyUSB0", PATH_MAX);
+  const char *szDrvParams = m_deviceName;
   char szBaud[PATH_MAX];
   strcpy(szBaud, "115200");
 #endif
@@ -1201,8 +1203,8 @@ CCan4VSCPObj::OpenSerialInterface(void)
   }
 #else
 
-  // if open we have noting to do
-  if (0 != m_com.getFD()) {
+  // if open we have nothing to do
+  if (isPortOpen()) {
     spdlog::warn("[vscpl1drv-can4vscp] Serial port is already open. Aborting! ");
     return CANAL_ERROR_SUCCESS;
   }
@@ -1243,19 +1245,19 @@ CCan4VSCPObj::doFilter(canalMsg *pcanalMsg)
   if (!m_mask)
     return true; // fast escape
 
-  // Set bit 32 if extended message
-  if (pcanalMsg->flags | CANAL_IDFLAG_EXTENDED) {
+  // Set bit 31 if extended message
+  if (pcanalMsg->flags & CANAL_IDFLAG_EXTENDED) {
     msgid &= 0x1fffffff;
-    msgid |= 80000000;
+    msgid |= 0x80000000;
   }
   else {
     // Standard message
     msgid &= 0x000007ff;
   }
 
-  // Set bit 31 if RTR
-  if (pcanalMsg->flags | CANAL_IDFLAG_RTR) {
-    msgid |= 40000000;
+  // Set bit 30 if RTR
+  if (pcanalMsg->flags & CANAL_IDFLAG_RTR) {
+    msgid |= 0x40000000;
   }
 
   return !((m_filter ^ msgid) & m_mask);
@@ -1292,8 +1294,8 @@ CCan4VSCPObj::writeMsg(canalMsg *pMsg)
 {
   int rv = CANAL_ERROR_SUCCESS;
 
-  // Must be a message pointer
-  if (NULL == pMsg) {
+  // Must be a message pointer with a valid data size
+  if ((NULL == pMsg) || (pMsg->sizeData > 8)) {
     return CANAL_ERROR_PARAMETER;
   }
 
@@ -1317,10 +1319,6 @@ CCan4VSCPObj::writeMsg(canalMsg *pMsg)
     delete pNode;
     return CANAL_ERROR_MEMORY;
   }
-
-  pNode->pObject = pcanalMsg;
-  pNode->pKey    = NULL;
-  pNode->pstrKey = NULL;
 
   pNode->pObject = pcanalMsg;
   pNode->pKey    = NULL;
@@ -1354,9 +1352,10 @@ CCan4VSCPObj::writeMsgBlocking(canalMsg *pMsg, uint32_t Timeout)
   int res;
 #endif
 
-  // Must be a message pointer
-  if (NULL == pMsg)
+  // Must be a message pointer with a valid data size
+  if ((NULL == pMsg) || (pMsg->sizeData > 8)) {
     return CANAL_ERROR_PARAMETER;
+  }
 
   // Must be open
   if (!m_bOpen) {
@@ -1580,11 +1579,11 @@ CCan4VSCPObj::getStatus(PCANALSTATUS pCanalStatus)
 bool
 CCan4VSCPObj::getDeviceCapabilities(void)
 {
-  uint8_t sendData[512];
+  uint8_t sendData[CAN4VSCP_SEND_BUFFER_SIZE];
 
   // Payload: Our capabilities
   const uint8_t payload[2] = { 1, 10 };
-  const uint8_t saveseq    = m_sequencyno; // Sequency used for this frame
+  const uint8_t saveseq    = m_sequencyno; // Sequence used for this frame
   const uint16_t len =
     can4vscp_buildFrame(sendData, VSCP_SERIAL_DRIVER_FRAME_TYPE_CAPS_REQUEST, 0, m_sequencyno++, 2, payload, 2);
 
@@ -1594,14 +1593,14 @@ CCan4VSCPObj::getDeviceCapabilities(void)
   UNLOCK_MUTEX(m_responseMutex);
 
   if (!sendMsg(sendData, len))
-    return FALSE;
+    return false;
 
   // Wait for reply
 
   cmdResponseMsg msgResponse;
   uint32_t start = getClockMilliSeconds();
 
-  while (getClockMilliSeconds() < (start + 500)) {
+  while ((uint32_t) (getClockMilliSeconds() - start) < 500) {
 
     bool bResponse = false;
 
@@ -1625,13 +1624,15 @@ CCan4VSCPObj::getDeviceCapabilities(void)
         m_caps.maxCanalFrames = (((uint16_t) msgResponse.payload[2]) << 8) + msgResponse.payload[3];
         if (!m_caps.maxCanalFrames)
           m_caps.maxCanalFrames = 1; // Zero not allowed
+
+        return true;
       }
     }
 
     SLEEP(1);
   }
 
-  return TRUE;
+  return false; // No (valid) response - defaults are kept
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1644,7 +1645,7 @@ CCan4VSCPObj::sendMsg(uint8_t *buffer, short size)
   // uint8_t flags = 0;
   bool rv;
 
-  if (m_com.isOpen()) {
+  if (isPortOpen()) {
 
     LOCK_MUTEX(m_can4vscpMutex);
 #ifdef WIN32
@@ -1652,7 +1653,6 @@ CCan4VSCPObj::sendMsg(uint8_t *buffer, short size)
       rv = true;
     }
     else {
-      // Put message back in ququq
 
       rv = false;
     }
@@ -1681,7 +1681,7 @@ CCan4VSCPObj::sendMsg(uint8_t *buffer, short size)
 bool
 CCan4VSCPObj::sendCommand(uint8_t cmdcode, uint8_t *pParam, uint8_t size)
 {
-  uint8_t sendData[512];
+  uint8_t sendData[CAN4VSCP_SEND_BUFFER_SIZE];
   uint8_t payload[256 + 1];
   uint16_t lenPayload = 0;
 
@@ -1696,7 +1696,7 @@ CCan4VSCPObj::sendCommand(uint8_t cmdcode, uint8_t *pParam, uint8_t size)
                                            VSCP_SERIAL_DRIVER_FRAME_TYPE_COMMAND,
                                            0,
                                            m_sequencyno++,
-                                           (uint16_t) ((size + 1) & 0xff),
+                                           lenPayload,
                                            payload,
                                            lenPayload);
 
@@ -1709,17 +1709,16 @@ CCan4VSCPObj::sendCommand(uint8_t cmdcode, uint8_t *pParam, uint8_t size)
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-// waitCommand4Response
+// wait4CommandResponse
 //
 //
 
 bool
 CCan4VSCPObj::wait4CommandResponse(cmdResponseMsg *pMsg, uint8_t cmdcode, uint8_t saveseq, uint32_t timeout)
 {
-  // uint32_t start = GetTickCount();
   uint32_t start = getClockMilliSeconds();
 
-  while (getClockMilliSeconds() < (start + timeout)) {
+  while ((uint32_t) (getClockMilliSeconds() - start) < timeout) {
 
     bool bResponse = false;
 
@@ -1768,7 +1767,7 @@ CCan4VSCPObj::sendCommandWait(uint8_t cmdcode, uint8_t *pParam, uint8_t size, cm
 bool
 CCan4VSCPObj::sendConfig(uint8_t codeConfig, uint8_t *pParam, uint8_t size)
 {
-  uint8_t sendData[512];
+  uint8_t sendData[CAN4VSCP_SEND_BUFFER_SIZE];
   uint8_t payload[256 + 1];
   uint16_t lenPayload = 0;
 
@@ -1783,7 +1782,7 @@ CCan4VSCPObj::sendConfig(uint8_t codeConfig, uint8_t *pParam, uint8_t size)
                                            VSCP_SERIAL_DRIVER_FRAME_TYPE_CONFIGURE,
                                            0,
                                            m_sequencyno++,
-                                           (uint16_t) (size & 0xff),
+                                           lenPayload,
                                            payload,
                                            lenPayload);
 
@@ -1803,10 +1802,9 @@ CCan4VSCPObj::sendConfig(uint8_t codeConfig, uint8_t *pParam, uint8_t size)
 bool
 CCan4VSCPObj::wait4ConfigResponse(cmdResponseMsg *pMsg, uint8_t codeConfig, uint8_t saveseq, uint32_t timeout)
 {
-  // uint32_t start = GetTickCount();
   uint32_t start = getClockMilliSeconds();
 
-  while (getClockMilliSeconds() < (start + timeout)) {
+  while ((uint32_t) (getClockMilliSeconds() - start) < timeout) {
 
     bool bResponse = false;
 
@@ -1847,11 +1845,11 @@ CCan4VSCPObj::sendConfigWait(uint8_t codeConfig, uint8_t *pParam, uint8_t size, 
   // Save sequence number
   uint8_t saveseq = m_sequencyno;
 
-  // Send the command
-  if (!sendCommand(codeConfig, pParam, size))
+  // Send the configuration frame
+  if (!sendConfig(codeConfig, pParam, size))
     return false;
 
-  return wait4CommandResponse(pMsg, codeConfig, saveseq, timeout);
+  return wait4ConfigResponse(pMsg, codeConfig, saveseq, timeout);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1938,7 +1936,7 @@ CCan4VSCPObj::addToResponseQueue(void)
       }
       else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_NACK == m_bufferMsgRcv[VSCP_CAN4VSCP_DRIVER_POS_FRAME_TYPE]) {
 
-        //  Negative things happen to, sometimes
+        //  Negative things happen too, sometimes
         msgResponseInfo.bAck               = false;
         msgResponseInfo.bWaitingForAckNack = false;
 #ifdef WIN32
@@ -1962,8 +1960,16 @@ CCan4VSCPObj::addToResponseQueue(void)
       pMsg->seq         = m_bufferMsgRcv[VSCP_CAN4VSCP_DRIVER_POS_FRAME_SEQUENCY];
       pMsg->sizePayload = ((uint16_t) m_bufferMsgRcv[3] << 8) + m_bufferMsgRcv[4];
 
-      if (pMsg->sizePayload) {
-        memcpy(pMsg->payload, m_bufferMsgRcv + 5, (pMsg->sizePayload > 512) ? 512 : pMsg->sizePayload);
+      // Copy no more than was received and fits in the response
+      int lenCopy = (int) m_lengthMsgRcv - (VSCP_CAN4VSCP_DRIVER_POS_FRAME_PAYLOAD + 1);
+      if (lenCopy > pMsg->sizePayload) {
+        lenCopy = pMsg->sizePayload;
+      }
+      if (lenCopy > (int) sizeof(pMsg->payload)) {
+        lenCopy = sizeof(pMsg->payload);
+      }
+      if (lenCopy > 0) {
+        memcpy(pMsg->payload, m_bufferMsgRcv + VSCP_CAN4VSCP_DRIVER_POS_FRAME_PAYLOAD, lenCopy);
       }
 
       pNode->pObject = pMsg;
@@ -2051,17 +2057,17 @@ CCan4VSCPObj::serialData2StateMachine(void)
       case INCOMING_STATE_NONE:
 
         if ((INCOMING_SUBSTATE_NONE == m_RxMsgSubState) && (DLE == c)) {
-          spdlog::trace("STATE_NONE/SUBSATE_DLE");
+          spdlog::trace("STATE_NONE/SUBSTATE_DLE");
           m_RxMsgSubState = INCOMING_SUBSTATE_DLE;
         }
         else if ((INCOMING_SUBSTATE_DLE == m_RxMsgSubState) && (STX == c)) {
-          spdlog::trace("STATE_STX/SUBSATE_NONE");
+          spdlog::trace("STATE_STX/SUBSTATE_NONE");
           m_RxMsgState    = INCOMING_STATE_STX;
           m_RxMsgSubState = INCOMING_SUBSTATE_NONE;
           m_lengthMsgRcv  = 0;
         }
         else {
-          spdlog::trace("STATE_NONE/SUBSATE_NONE");
+          spdlog::trace("STATE_NONE/SUBSTATE_NONE");
           m_lengthMsgRcv  = 0;
           m_RxMsgState    = INCOMING_STATE_NONE;
           m_RxMsgSubState = INCOMING_SUBSTATE_NONE;
@@ -2076,7 +2082,7 @@ CCan4VSCPObj::serialData2StateMachine(void)
           m_RxMsgSubState = INCOMING_SUBSTATE_DLE;
         }
         else if ((INCOMING_SUBSTATE_DLE == m_RxMsgSubState) && (STX == c)) {
-          // This is strange as a DEL STX is not expected here
+          // This is strange as a DLE STX is not expected here
           // We try to sync up again...
           spdlog::trace("STATE_STX/SUBSTATE_NONE");
           m_RxMsgState    = INCOMING_STATE_STX;
@@ -2100,8 +2106,8 @@ CCan4VSCPObj::serialData2StateMachine(void)
             m_bufferMsgRcv[m_lengthMsgRcv++] = c;
           }
           else {
-            // This packet has wrong format as it have
-            // to many databytes - start all over!
+            // This packet has wrong format as it has
+            // too many data bytes - start all over!
             spdlog::trace("STATE_NONE/SUBSTATE_NONE");
             m_lengthMsgRcv  = 0;
             m_RxMsgState    = INCOMING_STATE_NONE;
@@ -2115,8 +2121,8 @@ CCan4VSCPObj::serialData2StateMachine(void)
             m_bufferMsgRcv[m_lengthMsgRcv++] = c;
           }
           else {
-            // This packet has wrong format as it have
-            // to many databytes - start over!
+            // This packet has wrong format as it has
+            // too many data bytes - start over!
             m_lengthMsgRcv = 0;
             spdlog::trace("STATE_NONE/SUBSTATE_NONE");
             m_RxMsgState    = INCOMING_STATE_NONE;
@@ -2179,6 +2185,105 @@ CCan4VSCPObj::serialData2StateMachine(void)
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// receiveCanalPayload
+//
+// Parse the CANAL frame(s) in the payload of the frame in m_bufferMsgRcv
+// and put them in the receive queue. Each frame in the payload is
+//
+//   id(4) [+ timestamp(4) if bTimestamp] + dlc(1) + data(dlc)
+//
+// Parsing never goes past the payload bytes actually received.
+//
+
+void
+CCan4VSCPObj::receiveCanalPayload(bool bTimestamp)
+{
+  const long declared  = ((long) m_bufferMsgRcv[VSCP_CAN4VSCP_DRIVER_POS_FRAME_SIZE_PAYLOAD_MSB] << 8) +
+                        m_bufferMsgRcv[VSCP_CAN4VSCP_DRIVER_POS_FRAME_SIZE_PAYLOAD_LSB];
+  const long available = (long) m_lengthMsgRcv - (VSCP_CAN4VSCP_DRIVER_POS_FRAME_PAYLOAD + 1);
+  long sizePayload     = (declared < available) ? declared : available;
+
+  const uint8_t *posFrame = m_bufferMsgRcv + VSCP_CAN4VSCP_DRIVER_POS_FRAME_PAYLOAD;
+  const int posDlc        = bTimestamp ? 8 : 4;
+
+  while (sizePayload > 0) {
+
+    // The frame header (up to and including dlc) must be present
+    if (sizePayload <= posDlc) {
+      m_stat.cntOverruns++;
+      break; // Truncated payload
+    }
+
+    const uint8_t dataLen = posFrame[posDlc];
+    const long frameSize  = posDlc + 1 + dataLen;
+
+    // Guard: CAN data cannot exceed 8 bytes and must be in the payload
+    if ((dataLen > 8) || (frameSize > sizePayload)) {
+      m_stat.cntOverruns++;
+      break; // Corrupt payload structure inside frame, abandon parse
+    }
+
+    if (m_receiveList.nCount < CAN4VSCP_MAX_RCVMSG) {
+
+      canalMsg *pMsg = new canalMsg;
+      dllnode *pNode = new dllnode;
+      memset(pMsg, 0, sizeof(canalMsg));
+
+      // Always extended
+      pMsg->flags = CANAL_IDFLAG_EXTENDED;
+      pMsg->obid  = 0;
+
+      pMsg->id = (((uint32_t) posFrame[0] << 24) & 0x1f000000) | ((uint32_t) posFrame[1] << 16) |
+                 ((uint32_t) posFrame[2] << 8) | (uint32_t) posFrame[3];
+
+      if (bTimestamp) {
+        pMsg->timestamp = ((uint32_t) posFrame[4] << 24) | ((uint32_t) posFrame[5] << 16) |
+                          ((uint32_t) posFrame[6] << 8) | (uint32_t) posFrame[7];
+      }
+      else {
+        pMsg->timestamp = getClockMicroSeconds();
+      }
+
+      pMsg->sizeData = dataLen;
+      if (dataLen) {
+        memcpy((void *) pMsg->data, posFrame + posDlc + 1, dataLen);
+      }
+
+      if (doFilter(pMsg)) {
+        pNode->pObject = pMsg;
+        pNode->pKey    = NULL;
+        pNode->pstrKey = NULL;
+        LOCK_MUTEX(m_receiveMutex);
+        dll_addNode(&m_receiveList, pNode);
+#ifdef WIN32
+        SetEvent(m_receiveDataEvent); // Signal frame in queue
+#else
+        semaphorePost(&m_receiveDataSem); // Signal frame in queue
+#endif
+        UNLOCK_MUTEX(m_receiveMutex);
+
+        // Update statistics
+        m_stat.cntReceiveData += dataLen;
+        m_stat.cntReceiveFrames += 1;
+      }
+      else {
+        // Message was filtered
+        delete pMsg;
+        delete pNode;
+      }
+    }
+    else {
+      // No room in receive queue
+      m_stat.cntOverruns++;
+    }
+
+    // Always advance, also when the frame was dropped
+    sizePayload -= frameSize;
+    posFrame += frameSize;
+  }
+}
+
+///////////////////////////////////////////////////////////////////////////////
 // readSerialData
 //
 //
@@ -2189,9 +2294,18 @@ CCan4VSCPObj::readSerialData(void)
 
   if (serialData2StateMachine()) {
 
+    // Smallest valid frame: type, channel, seq, size (2) and CRC
+    if (m_lengthMsgRcv < (VSCP_CAN4VSCP_DRIVER_POS_FRAME_PAYLOAD + 1)) {
+      spdlog::trace("Runt frame ({} bytes) dropped", m_lengthMsgRcv);
+      return;
+    }
+
+    // Payload bytes actually received (frame minus header and CRC)
+    const int lenPayload = m_lengthMsgRcv - (VSCP_CAN4VSCP_DRIVER_POS_FRAME_PAYLOAD + 1);
+
     spdlog::trace("OP Operation={} payload={}", m_bufferMsgRcv[0], m_bufferMsgRcv[3] * 256 + m_bufferMsgRcv[4]);
-    for (int g = 0; g < (m_bufferMsgRcv[3] * 256 + m_bufferMsgRcv[4]); g++) {
-      spdlog::trace("{:02X}", m_bufferMsgRcv[5 + g]);
+    for (int g = 0; g < lenPayload; g++) {
+      spdlog::trace("{:02X}", m_bufferMsgRcv[VSCP_CAN4VSCP_DRIVER_POS_FRAME_PAYLOAD + g]);
     }
 
     spdlog::trace("CRC check");
@@ -2201,9 +2315,6 @@ CCan4VSCPObj::readSerialData(void)
       spdlog::trace(" CRC Failed! Operation={} payload={}",
                     m_bufferMsgRcv[0],
                     m_bufferMsgRcv[3] * 256 + m_bufferMsgRcv[4]);
-      for (int g = 0; g < (m_bufferMsgRcv[3] * 256 + m_bufferMsgRcv[4]); g++) {
-        spdlog::trace("{:02X}", m_bufferMsgRcv[5 + g]);
-      }
       return;
     }
 
@@ -2218,198 +2329,34 @@ CCan4VSCPObj::readSerialData(void)
       sendACK(m_bufferMsgRcv[VSCP_SERIAL_DRIVER_POS_FRAME_SEQUENCY]);
     }
     // Check for CANAL message frame
+    //
+    // [0]      -   DLE  - Not in buffer!!!!
+    // [1]      -   STX  - Not in buffer!!!!
+    // [2]      0   Frame type (2 - CANAL message.) - First in buffer
+    // [3]      1   Channel (always zero)
+    // [4]      2   Sequence number
+    // [5/6]    3/4 Size of payload ( 5 + sizeData )
+    // [7-10]   5-8 CAN id (MSB first)
+    // [11]     9   dlc
+    // [12-n]   10  CAN data (0-8 bytes)
+    // [len-3]  -   CRC
+    // [len-2]  -   DLE
+    // [len-1]  -   ETX
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_CANAL == (m_bufferMsgRcv[0])) {
 
       spdlog::trace("CANAL message frame");
-
       m_activity = getClockMilliSeconds(); // activity
-
-      // CANAL message
-      // -------------
-      // [0]      -   DLE  - Not in buffer!!!!
-      // [1]      -   STX  - Not in buffer!!!!
-      // [2]      0   Frame type (2 - CANAL message.) - First in buffer
-      // [3]      1   Channel (always zero)
-      // [4]      2   Sequence number
-      // [5/6]    3/4   Size of payload ( 12 + sizeData )
-      // [7]      5   CAN id (MSB)
-      // [8]      6   CAN id
-      // [9]      7   CAN id
-      // [10]     8   CAN id (LSB)
-      // [11]     9   dlc
-      // [12-n]   10  CAN data (0-8 bytes)
-      // [len-3]  -   CRC
-      // [len-2]  -   DLE
-      // [len-1]  -   ETX
-
-      long sizePayload  = ((uint16_t) m_bufferMsgRcv[3] << 8) + m_bufferMsgRcv[4];
-      uint8_t *posFrame = m_bufferMsgRcv + 5;
-
-      while (sizePayload > 0) {
-
-        uint8_t dataLen = posFrame[4];
-
-        // Guard: CAN data cannot exceed 8 bytes in standard CANAL frames
-        if (dataLen > 8) {
-          m_stat.cntOverruns++;
-          break; // Corrupt payload structure inside frame, abandon multi-frame parse
-        }
-
-        uint16_t frameSize = 5 + dataLen;
-
-        if (m_receiveList.nCount < CAN4VSCP_MAX_RCVMSG) {
-          PCANALMSG pMsg = new canalMsg;
-
-          if (NULL != pMsg) {
-
-            pMsg->flags    = 0;
-            dllnode *pNode = new dllnode;
-            if (NULL != pNode) {
-
-              pMsg->flags     = CANAL_IDFLAG_EXTENDED;
-              pMsg->timestamp = getClockMicroSeconds();
-              pMsg->obid      = 0;
-
-              pMsg->id = (((uint32_t) m_bufferMsgRcv[5] << 24) & 0x1f000000) |
-                         (((uint32_t) m_bufferMsgRcv[6] << 16) & 0x00ff0000) |
-                         (((uint32_t) m_bufferMsgRcv[7] << 8) & 0x0000ff00) |
-                         (((uint32_t) m_bufferMsgRcv[8]) & 0x000000ff);
-
-              pMsg->sizeData = dataLen;
-              if (pMsg->sizeData) {
-                memcpy((void *) pMsg->data, (posFrame + 5), pMsg->sizeData);
-              }
-
-              if (doFilter(pMsg)) {
-                pNode->pObject = pMsg;
-                LOCK_MUTEX(m_receiveMutex);
-                dll_addNode(&m_receiveList, pNode);
-#ifdef WIN32
-                SetEvent(m_receiveDataEvent);
-#else
-                semaphorePost(&m_receiveDataSem);
-#endif
-                UNLOCK_MUTEX(m_receiveMutex);
-
-                m_stat.cntReceiveData += pMsg->sizeData;
-                m_stat.cntReceiveFrames += 1;
-              }
-              else {
-                delete pMsg;
-                delete pNode;
-              }
-            } // No pNode
-            else {
-              delete pMsg;
-            }
-          } // No pMsg
-        }
-        // No room in receive queue
-        else {
-          // Fix: Log overrun BUT still advance pointers to prevent hanging
-          m_stat.cntOverruns++;
-        }
-
-        // Always advance pointers regardless of queue capacity
-        sizePayload -= frameSize;
-        posFrame += frameSize;
-      } // while (sizePayload > 0)
+      receiveCanalPayload(false);
     }
-    // Check for CANAL message frame
+    // Check for timestamped CANAL message frame
+    //
+    // Same as above but with a four byte timestamp (MSB first)
+    // between the CAN id and the dlc. Size of payload is ( 9 + sizeData ).
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_CANAL_TIMESTAMP == (m_bufferMsgRcv[0])) {
 
       spdlog::trace("Timestamped CANAL message frame");
       m_activity = getClockMilliSeconds(); // activity
-
-      // CANAL message
-      // -------------
-      // [0]      -    DLE  - Not in buffer!!!!
-      // [1]      -    STX  - Not in buffer!!!!
-      // [2]      0    Frame type (2 - CANAL message.) - First in buffer
-      // [3]      1    Channel (always zero)
-      // [4]      2    Sequence number
-      // [5/6]    3/4  Size of payload ( 12 + sizeData )
-      // [7]      5    CAN id (MSB)
-      // [8]      6    CAN id
-      // [9]      7    CAN id
-      // [10]     8    CAN id (LSB)
-      // [11]     9    Timestamp (MSB)
-      // [12]     10   Timestamp
-      // [13]     11   Timestamp
-      // [14]     12   Timestamp (LSB)
-      // [15]     13   dlc
-      // [16-n]   14   CAN data (0-8 bytes)
-      // [len-3]  -    CRC
-      // [len-2]  -    DLE
-      // [len-1]  -    ETX
-
-      if (m_receiveList.nCount < CAN4VSCP_MAX_RCVMSG) {
-
-        PCANALMSG pMsg = new canalMsg;
-
-        if (NULL != pMsg) {
-
-          pMsg->flags    = 0;
-          dllnode *pNode = new dllnode;
-          if (NULL != pNode) {
-
-            pMsg->flags = 0;
-            pMsg->obid  = 0;
-
-            pMsg->id = (((uint32_t) m_bufferMsgRcv[5] << 24) & 0x1f000000) |
-                       (((uint32_t) m_bufferMsgRcv[6] << 16) & 0x00ff0000) |
-                       (((uint32_t) m_bufferMsgRcv[7] << 8) & 0x0000ff00) |
-                       (((uint32_t) m_bufferMsgRcv[8]) & 0x000000ff);
-
-            pMsg->timestamp = (((uint32_t) m_bufferMsgRcv[9] << 24) & 0x1f000000) |
-                              (((uint32_t) m_bufferMsgRcv[10] << 16) & 0x00ff0000) |
-                              (((uint32_t) m_bufferMsgRcv[11] << 8) & 0x0000ff00) |
-                              (((uint32_t) m_bufferMsgRcv[12]) & 0x000000ff);
-
-            pMsg->sizeData = m_bufferMsgRcv[13];
-            if (pMsg->sizeData > 8)
-              pMsg->sizeData = 8; // Something is very wrong - Save the world
-
-            if (pMsg->sizeData) {
-              memcpy((void *) pMsg->data, (m_bufferMsgRcv + 14), pMsg->sizeData);
-            }
-
-            // Always extended so set extended flag
-            pMsg->flags |= CANAL_IDFLAG_EXTENDED;
-
-            if (doFilter(pMsg)) {
-              pNode->pObject = pMsg;
-              LOCK_MUTEX(m_receiveMutex);
-              dll_addNode(&m_receiveList, pNode);
-#ifdef WIN32
-              SetEvent(m_receiveDataEvent); // Signal frame in queue
-#else
-              semaphorePost(&m_receiveDataSem); // Signal frame in queue
-#endif
-              UNLOCK_MUTEX(m_receiveMutex);
-
-              // Update statistics
-              m_stat.cntReceiveData += pMsg->sizeData;
-              m_stat.cntReceiveFrames += 1;
-            }
-            else {
-              // Message was filtered
-              delete pMsg;
-              delete pNode;
-            }
-
-          } // No pNode
-          else {
-            delete pMsg;
-          }
-
-        } // No pMsg
-      }
-      // No room in receive queue
-      else {
-        // Full buffer
-        m_stat.cntOverruns++;
-      }
+      receiveCanalPayload(true);
     }
     // Check for VSCP event frame
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_VSCP_EVENT == (m_bufferMsgRcv[0])) {
@@ -2420,11 +2367,10 @@ CCan4VSCPObj::readSerialData(void)
       sendNACK(m_bufferMsgRcv[VSCP_SERIAL_DRIVER_POS_FRAME_SEQUENCY]); // We don't handle
                                                                        // VSCP events
     }
-    // Check for VSCP event frame
+    // Check for VSCP event frame with timestamp
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_VSCP_EVENT_TIMESTAMP == (m_bufferMsgRcv[0])) {
 
       spdlog::trace("VSCP event frame with timestamp");
-#
       m_activity = getClockMilliSeconds();                             // activity
       sendNACK(m_bufferMsgRcv[VSCP_SERIAL_DRIVER_POS_FRAME_SEQUENCY]); // We don't handle
                                                                        // VSCP events
@@ -2468,7 +2414,7 @@ CCan4VSCPObj::readSerialData(void)
       sendNACK(m_bufferMsgRcv[VSCP_SERIAL_DRIVER_POS_FRAME_SEQUENCY]); // We don't handle
                                                                        // vscp multi frame
     }
-    // Check for multiframe VSCP message frame
+    // Check for multiframe VSCP message frame with timestamp
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_MULTI_FRAME_VSCP_TIMESTAMP == (m_bufferMsgRcv[0])) {
 
       spdlog::trace("Multiframe VSCP message frame with timestamp");
@@ -2478,226 +2424,23 @@ CCan4VSCPObj::readSerialData(void)
                                                                        // vscp multi frame
     }
     // Check for multiframe CANAL message frame
+    //
+    // The payload holds one or more CANAL frames back to back, each
+    // laid out as in a CANAL message frame: id(4) + dlc(1) + data.
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_MULTI_FRAME_CANAL == (m_bufferMsgRcv[0])) {
 
       spdlog::trace("Multiframe CANAL message frame");
-
       m_activity = getClockMilliSeconds(); // activity
-
-      // CANAL message
-      // -------------
-      // [0]      DLE  - Not in buffer!!!!
-      // [1]      STX  - Not in buffer!!!!
-      // [2]      Frame type (2 - CANAL message.) - First in buffer
-      // [3]      Channel (always zero)
-      // [4]      Sequence number
-      // [5/6]    Size of payload ( 5 + sizeData ) * number of frames
-      // ---------------------------------------------
-      // [7]      CAN id (MSB)
-      // [8]      CAN id
-      // [9]      CAN id
-      // [10]     CAN id (LSB)
-      // [11]     dlc
-      // [11-n]   CAN data (0-8 bytes)
-      // ---------------------------------------------
-      // [n+1]    Possible other CANAL frame
-      // ---------------------------------------------
-      // [len-3]  CRC
-      // [len-2]  DLE
-      // [len-1]  ETX
-
-      // Payload size
-      long sizePayload = ((uint16_t) m_bufferMsgRcv[3] << 8) + m_bufferMsgRcv[4];
-
-      // Save pos for payload
-      uint8_t *posFrame = m_bufferMsgRcv + 5;
-
-      while (sizePayload > 0) {
-
-        if (m_receiveList.nCount < CAN4VSCP_MAX_RCVMSG) {
-
-          PCANALMSG pMsg = new canalMsg;
-          if (NULL != pMsg) {
-
-            pMsg->flags    = 0;
-            dllnode *pNode = new dllnode;
-            if (NULL != pNode) {
-
-              pMsg->flags     = 0;
-              pMsg->timestamp = getClockMicroSeconds();
-              pMsg->obid      = 0;
-
-              pMsg->id = (((uint32_t) posFrame[0] << 24) & 0x1f000000) | (((uint32_t) posFrame[1] << 16) & 0x00ff0000) |
-                         (((uint32_t) posFrame[2] << 8) & 0x0000ff00) | (((uint32_t) posFrame[3]) & 0x000000ff);
-
-              pMsg->sizeData = posFrame[4];
-              if (pMsg->sizeData > 8)
-                pMsg->sizeData = 8; // Something is very wrong - Save the world
-
-              if (pMsg->sizeData) {
-                memcpy((void *) pMsg->data, (posFrame + 5), pMsg->sizeData);
-              }
-
-              // Always extended so set extended flag
-              pMsg->flags |= CANAL_IDFLAG_EXTENDED;
-
-              if (doFilter(pMsg)) {
-                pNode->pObject = pMsg;
-                LOCK_MUTEX(m_receiveMutex);
-                dll_addNode(&m_receiveList, pNode);
-#ifdef WIN32
-                SetEvent(m_receiveDataEvent); // Signal frame in queue
-#else
-                semaphorePost(&m_receiveDataSem); // Signal frame in queue
-#endif
-                UNLOCK_MUTEX(m_receiveMutex);
-
-                // Update statistics
-                m_stat.cntReceiveData += pMsg->sizeData;
-                m_stat.cntReceiveFrames += 1;
-              }
-              else {
-                // Message was filtered
-                delete pMsg;
-                delete pNode;
-              }
-
-              // Get ready for next payload frame
-              sizePayload -= (5 + posFrame[4]);
-              posFrame += (5 + posFrame[4]);
-
-            } // No pNode
-            else {
-              delete pMsg;
-            }
-
-          } // No pMsg
-        }
-        // No room in receive queue
-        else {
-
-          spdlog::trace("Overrun");
-
-          // Full buffer
-          m_stat.cntOverruns++;
-
-          // Get ready for next payload frame
-          sizePayload -= (5 + posFrame[4]);
-          posFrame += (5 + posFrame[4]);
-        }
-      } // while
+      receiveCanalPayload(false);
     }
     // Check for multiframe CANAL message frame with timestamp
+    //
+    // Each frame is id(4) + timestamp(4) + dlc(1) + data.
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_MULTI_FRAME_CANAL_TIMESTAMP == (m_bufferMsgRcv[0])) {
 
       spdlog::trace("Multiframe CANAL message frame with timestamp");
       m_activity = getClockMilliSeconds(); // activity
-
-      // CANAL message structure:
-      // [0]    - DLE  (Not in buffer)
-      // [1]    - STX  (Not in buffer)
-      // [2]    - Frame type (0x0C - Multi CANAL timestamped)
-      // [3/4]  - Size of payload: (9 + sizeData) * number of frames
-      // --- Payload frames ---
-      // [0..3] - CAN id (4 bytes)
-      // [4..7] - Timestamp (4 bytes)
-      // [8]    - dlc (Data length 0-8)
-      // [9..n] - CAN data (0-8 bytes)
-      // ----------------------
-      // [len-3]- CRC
-      // [len-2]- DLE
-      // [len-1]- ETX
-
-      // Get total payload size (Big-Endian from buffer bytes 3 and 4)
-      long sizePayload = ((uint16_t) m_bufferMsgRcv[3] << 8) + m_bufferMsgRcv[4];
-
-      // Save position for start of payload
-      uint8_t *posFrame = m_bufferMsgRcv + 5;
-
-      while (sizePayload > 0) {
-        uint8_t dataLen = posFrame[8];
-
-        // Guard: CAN data length cannot exceed 8 bytes
-        if (dataLen > 8) {
-          m_stat.cntOverruns++;
-          break; // Corrupt payload structure inside frame, abandon multi-frame parse
-        }
-
-        // Total byte length of this individual timestamped sub-frame in payload:
-        // 4 bytes ID + 4 bytes Timestamp + 1 byte DLC + dataLen
-        uint16_t frameSize = 9 + dataLen;
-
-        if (m_receiveList.nCount < CAN4VSCP_MAX_RCVMSG) {
-
-          PCANALMSG pMsg = new canalMsg;
-
-          if (NULL != pMsg) {
-
-            pMsg->flags    = 0;
-            dllnode *pNode = new dllnode;
-
-            if (NULL != pNode) {
-
-              pMsg->flags = 0;
-              pMsg->obid  = 0;
-
-              // Extract 32-bit CAN ID
-              pMsg->id = (((uint32_t) posFrame[0] << 24) & 0x1f000000) | (((uint32_t) posFrame[1] << 16) & 0x00ff0000) |
-                         (((uint32_t) posFrame[2] << 8) & 0x0000ff00) | (((uint32_t) posFrame[3]) & 0x000000ff);
-
-              // Extract 32-bit Timestamp
-              pMsg->timestamp = (((uint32_t) posFrame[4] << 24) & 0x1f000000) |
-                                (((uint32_t) posFrame[5] << 16) & 0x00ff0000) |
-                                (((uint32_t) posFrame[6] << 8) & 0x0000ff00) | (((uint32_t) posFrame[7]) & 0x000000ff);
-
-              pMsg->sizeData = dataLen;
-
-              if (pMsg->sizeData) {
-                memcpy((void *) pMsg->data, (posFrame + 9), pMsg->sizeData);
-              }
-
-              // Always extended so set extended flag
-              pMsg->flags |= CANAL_IDFLAG_EXTENDED;
-
-              if (doFilter(pMsg)) {
-                pNode->pObject = pMsg;
-                LOCK_MUTEX(m_receiveMutex);
-                dll_addNode(&m_receiveList, pNode);
-#ifdef WIN32
-                SetEvent(m_receiveDataEvent); // Signal frame in queue
-#else
-                semaphorePost(&m_receiveDataSem); // Signal frame in queue
-#endif
-                UNLOCK_MUTEX(m_receiveMutex);
-
-                // Update statistics
-                m_stat.cntReceiveData += pMsg->sizeData;
-                m_stat.cntReceiveFrames += 1;
-              }
-              else {
-                // Message was filtered
-                delete pMsg;
-                delete pNode;
-              }
-
-            } // No pNode
-            else {
-              delete pMsg;
-            }
-
-          } // No pMsg
-        }
-        // Queue full (overflow condition)
-        else {
-          m_stat.cntOverruns++;
-        }
-
-        // Advance payload pointers REGARDLESS of whether the node was stored or dropped.
-        // Prevents hanging in an infinite loop when m_receiveList is full!
-        sizePayload -= frameSize;
-        posFrame += frameSize;
-
-      } // while (sizePayload > 0)
+      receiveCanalPayload(true);
     }
     // Check for sent ACK frame
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_SENT_ACK == (m_bufferMsgRcv[0])) {
@@ -2815,17 +2558,17 @@ transmitMessage(CCan4VSCPObj *pobj, uint8_t *pseq)
   // [2]      Frame type (2 - CANAL message.)
   // [3]      Channel (always zero)
   // [4]      Sequence number
-  // [5/6]    Size of payload ( 12 + sizeData )
+  // [5/6]    Size of payload ( 4 + sizeData )
   // [7]      CAN id (MSB)
   // [8]      CAN id
   // [9]      CAN id
   // [10]     CAN id (LSB)
-  // [11-n]   CAN data (0-8 bytes)
+  // [11-n]   CAN data (0-8 bytes, dlc is implicit)
   // [len-3]  CRC
   // [len-2]  DLE
   // [len-1]  ETX
 
-  uint8_t sendData[128]; // No Level II events in this driver
+  uint8_t sendData[CAN4VSCP_SEND_BUFFER_SIZE]; // No Level II events in this driver
   uint8_t payload[4 + 8];
   uint16_t lenPayload = 0;
 
@@ -2835,7 +2578,10 @@ transmitMessage(CCan4VSCPObj *pobj, uint8_t *pseq)
   payload[lenPayload++] = (msg.id >> 8) & 0xff;
   payload[lenPayload++] = msg.id & 0xff;
 
-  // Data
+  // Data (writeMsg rejects more than 8 bytes, clamp anyway)
+  if (msg.sizeData > 8) {
+    msg.sizeData = 8;
+  }
   for (int i = 0; i < msg.sizeData; i++) {
     payload[lenPayload++] = msg.data[i];
   }
@@ -2856,7 +2602,7 @@ transmitMessage(CCan4VSCPObj *pobj, uint8_t *pseq)
   LOCK_MUTEX(pobj->m_responseMutex);
   pobj->msgResponseInfo.bAck               = false; // We start out being pessimistic
   pobj->msgResponseInfo.channel            = 0;
-  pobj->msgResponseInfo.seq                = *pseq - 1; // Sequency for frame
+  pobj->msgResponseInfo.seq                = *pseq - 1; // Sequence for frame
   pobj->msgResponseInfo.bWaitingForAckNack = true;
   UNLOCK_MUTEX(pobj->m_responseMutex);
 
@@ -2977,7 +2723,7 @@ workThreadTransmit(void *pObject)
 
     } // Transmission in progress
 
-    // If there is noting in the queue we wait until there is
+    // If there is nothing in the queue we wait until there is
     // something there
     if (0 == pobj->m_transmitList.nCount) {
 #ifdef WIN32
@@ -3036,7 +2782,7 @@ workThreadTransmit(void *pObject)
 
       // Check for i/f inactivity
       if (pobj->m_initFlag & CAN4VSCP_FLAG_ENABLE_REOPEN) {
-        if (getClockMicroSeconds() - pobj->m_activity > SOFT_OPEN_TIMOUT) {
+        if ((uint32_t) (getClockMilliSeconds() - pobj->m_activity) > SOFT_OPEN_TIMEOUT) {
           // We have an inactivity problem
           pobj->softOpen();
           pobj->m_activity = getClockMilliSeconds(); // activity
