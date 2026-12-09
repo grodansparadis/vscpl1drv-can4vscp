@@ -11,6 +11,7 @@ tagged, rename **Unreleased** to the version and date, and start a new
 - The old helper scripts run the new tool with their old arguments instead of looping forever; removed their compiled `.pyc` files from git
 - Test for the helper tool against an emulated adapter (`ctest`)
 - The helper tool shows CAN frames as VSCP events: class and type names, sender, priority, and measurement values with units (`--no-vscp` for plain CAN). Names are generated from the vscp headers by `helpers/python/gen-vscp-names.py`
+- Helper tool: the first command after opening the port is sent again once if it gets no answer (the adapter misses the first frame after power up); CAN frames are never sent twice
 - Helper tool `selftest`: checks that the adapter answers and its capabilities reply; `--loopback` also checks that a frame comes back with the same CAN id
 
 ## v26.12.11 - 2026-12-09

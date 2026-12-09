@@ -395,10 +395,15 @@ class Adapter:
         self.verbose = verbose
         self.parser = FrameParser()
         self.seq = int(time.time()) & 0xFF
+        self.last_seq = None
+        # The Frankfurt RS-232 adapter does not answer the first frame after
+        # it is powered up, so the first request is retried once
+        self.first_request = True
 
     def send(self, ftype, payload=b"", declared=None):
         seq = self.seq
         self.seq = (self.seq + 1) & 0xFF
+        self.last_seq = seq
         frame = build_frame(ftype, seq, payload, declared=declared)
         if self.verbose:
             print("-> " + frame.hex(" "))
@@ -424,7 +429,20 @@ class Adapter:
 
     def request(self, ftype, payload, reply_types, timeout, declared=None, any_seq=False):
         """Send a frame and return the reply body with the same sequence number
-        (any sequence number with any_seq)."""
+        (any sequence number with any_seq). The first command, configuration
+        or capabilities request is sent again once if it gets no answer; CAN
+        frames are never sent twice."""
+        retry = self.first_request and ftype in (FT_COMMAND, FT_CONFIGURE, FT_CAPS_REQUEST)
+        self.first_request = False
+        if retry:
+            body = self._request_once(ftype, payload, reply_types, min(timeout, 0.5), declared, any_seq)
+            if body is not None:
+                return body
+            if self.verbose:
+                print("   no answer, sending again (the adapter misses the first frame after power up)")
+        return self._request_once(ftype, payload, reply_types, timeout, declared, any_seq)
+
+    def _request_once(self, ftype, payload, reply_types, timeout, declared, any_seq):
         seq = self.send(ftype, payload, declared)
         for body, ok in self.frames(timeout):
             if ok and (any_seq or body[2] == seq) and body[0] in reply_types:
@@ -564,8 +582,8 @@ def cmd_selftest(ad, args):
             report("FAIL", "noop", "no answer: check port, baud rate (-b) and cable")
             return 1
 
-        seq = ad.seq
         body = ad.request(FT_CAPS_REQUEST, bytes([1, 10]), (FT_CAPS_RESPONSE,), args.timeout, any_seq=True)
+        seq = ad.last_seq
         if body is None:
             report("FAIL", "caps", "no capabilities reply")
         else:

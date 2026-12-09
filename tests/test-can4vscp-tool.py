@@ -36,8 +36,11 @@ def check(cond, text):
 class Emulator(threading.Thread):
     """Answers like the adapter firmware. CAN frames to send can be queued."""
 
-    def __init__(self, fd, canal_ack=True, frankfurt_caps=False, swap_modes=False, id_bug=False):
+    def __init__(self, fd, canal_ack=True, frankfurt_caps=False, swap_modes=False, id_bug=False,
+                 miss_first=False):
         super().__init__(daemon=True)
+        # Like the real adapter after power up: the first frame gets no answer
+        self.miss_first = miss_first
         self.frankfurt_caps = frankfurt_caps
         # Frankfurt RS-232 firmware bugs: swapped LISTEN/LOOPBACK, id byte 0 << 26.
         # Like the real adapter, a frame sent in listen only mode hangs it.
@@ -72,6 +75,9 @@ class Emulator(threading.Thread):
             for body, ok in self.parser.feed(data):
                 self.received.append((body, ok))
                 if self.hung:
+                    continue
+                if self.miss_first:
+                    self.miss_first = False
                     continue
                 ftype, seq, payload = body[0], body[2], body[5:]
                 if not ok:
@@ -123,9 +129,9 @@ def monitor_with(emu, base, frames, duration):
     return p.returncode, first + rest
 
 
-def with_adapter(canal_ack=True, frankfurt_caps=False, swap_modes=False, id_bug=False):
+def with_adapter(canal_ack=True, frankfurt_caps=False, swap_modes=False, id_bug=False, miss_first=False):
     master, slave = pty.openpty()
-    emu = Emulator(master, canal_ack, frankfurt_caps, swap_modes, id_bug)
+    emu = Emulator(master, canal_ack, frankfurt_caps, swap_modes, id_bug, miss_first)
     emu.start()
     return emu, os.ttyname(slave), slave
 
@@ -259,6 +265,21 @@ def main():
           "selftest --loopback on old firmware explains the hang")
     check(not any(b[0] == tool.FT_COMMAND and b[5] == tool.COMMANDS["listen"] for b, ok in emu.received),
           "selftest never sends the LISTEN command")
+    emu.stop = True
+
+    emu, name, slave = with_adapter(miss_first=True)
+    code, out = run(["-p", name, "-t", "2", "noop"])
+    noops = [b for b, ok in emu.received if b[0] == tool.FT_COMMAND]
+    check(code == 0 and "OK (noop)" in out and len(noops) == 2, "first command after power up is sent again once")
+    emu.miss_first = True
+    code, out = run(["-p", name, "-t", "2", "selftest"])
+    check(code == 0 and "0 failed" in out, "selftest right after power up")
+    emu.can_mode = "normal"
+    emu.miss_first = True
+    before = len(emu.received)
+    code, out = run(["-p", name, "-t", "1", "send", "0x1"])
+    sends = [b for b, ok in emu.received[before:] if b[0] == tool.FT_CANAL]
+    check(code == 1 and len(sends) == 1, "a CAN frame is never sent twice")
     emu.stop = True
 
     emu, name, slave = with_adapter(canal_ack=False)
