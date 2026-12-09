@@ -42,7 +42,7 @@
 #include <crc8.h>
 
 #include "can4vscp-log.h"
-#include "can4vscp-protocol.h"
+#include "vscp-can4vscp-serial.h"
 #include "can4vscp-serial-speed.h"
 #include "can4vscpobj.h"
 
@@ -156,7 +156,7 @@ private:
                  uint16_t lenPayload)
   {
     uint8_t buf[1024];
-    const uint16_t len = can4vscp_buildFrame(
+    const uint16_t len = vscp_can4vscp_build_frame(
       buf, frameType, channel, seq, declaredSizePayload, pPayload, lenPayload);
     writeAll(buf, len);
   }
@@ -168,34 +168,34 @@ private:
       return; // Runt frame
     }
 
-    if (!can4vscp_checkCRC(m_frame.data(), (uint16_t)m_frame.size())) {
+    if (!vscp_can4vscp_check_crc(m_frame.data(), (uint16_t)m_frame.size())) {
       cntCrcErrors++;
       return;
     }
 
-    const uint8_t frameType = m_frame[VSCP_CAN4VSCP_DRIVER_POS_FRAME_TYPE];
-    const uint8_t channel = m_frame[VSCP_CAN4VSCP_DRIVER_POS_FRAME_CHANNEL];
-    const uint8_t seq = m_frame[VSCP_CAN4VSCP_DRIVER_POS_FRAME_SEQUENCY];
+    const uint8_t frameType = m_frame[VSCP_SERIAL_DRIVER_POS_FRAME_TYPE];
+    const uint8_t channel = m_frame[VSCP_SERIAL_DRIVER_POS_FRAME_CHANNEL];
+    const uint8_t seq = m_frame[VSCP_SERIAL_DRIVER_POS_FRAME_SEQUENCY];
     const uint16_t sizePayload =
-      ((uint16_t)m_frame[VSCP_CAN4VSCP_DRIVER_POS_FRAME_SIZE_PAYLOAD_MSB]
+      ((uint16_t)m_frame[VSCP_SERIAL_DRIVER_POS_FRAME_SIZE_PAYLOAD_MSB]
        << 8) +
-      m_frame[VSCP_CAN4VSCP_DRIVER_POS_FRAME_SIZE_PAYLOAD_LSB];
-    const uint8_t *payload = m_frame.data() + VSCP_CAN4VSCP_DRIVER_POS_FRAME_PAYLOAD;
+      m_frame[VSCP_SERIAL_DRIVER_POS_FRAME_SIZE_PAYLOAD_LSB];
+    const uint8_t *payload = m_frame.data() + VSCP_SERIAL_DRIVER_POS_FRAME_PAYLOAD;
 
     switch (frameType) {
 
       case 255: { // VSCP_SERIAL_DRIVER_FRAME_TYPE_COMMAND
         const uint8_t cmdcode = payload[0];
         switch (cmdcode) {
-          case VSCP_CAN4VSCP_DRIVER_COMMAND_NOOP:
+          case VSCP_CAN4VSCP_COMMAND_NOOP:
             cntNoop++;
             break;
-          case VSCP_CAN4VSCP_DRIVER_COMMAND_OPEN:
-          case VSCP_CAN4VSCP_DRIVER_COMMAND_LISTEN:
-          case VSCP_CAN4VSCP_DRIVER_COMMAND_LOOPBACK:
+          case VSCP_CAN4VSCP_COMMAND_OPEN:
+          case VSCP_CAN4VSCP_COMMAND_LISTEN:
+          case VSCP_CAN4VSCP_COMMAND_LOOPBACK:
             cntOpen++;
             break;
-          case VSCP_CAN4VSCP_DRIVER_COMMAND_CLOSE:
+          case VSCP_CAN4VSCP_COMMAND_CLOSE:
             cntClose++;
             break;
           default:
@@ -222,10 +222,10 @@ private:
         const uint8_t reply[2] = { 0, payload[0] };
         sendFrame(251, channel, seq, 2, reply, 2);
         // Like the firmware: switch rate after the ACK has been sent
-        if ((VSCP_DRIVER_CONFIG_BAUDRATE == payload[0]) && (2 == sizePayload)) {
+        if ((VSCP_CAN4VSCP_CONFIG_BAUDRATE == payload[0]) && (2 == sizePayload)) {
           cntBaudConfig++;
           lastBaudCode = payload[1];
-          const uint32_t baud = can4vscp_baudrateFromCode(payload[1]);
+          const uint32_t baud = vscp_can4vscp_baudrate_from_code(payload[1]);
           if (baud) {
             m_adapterBaud = baud;
           }
@@ -367,7 +367,7 @@ testProtocolFraming()
   const uint8_t payload[] = { 0x01, 0x02, 0x03, 0x04 };
 
   // Simple frame round trip
-  uint16_t len = can4vscp_buildFrame(frame, 2, 0, 42, 4, payload, 4);
+  uint16_t len = vscp_can4vscp_build_frame(frame, 2, 0, 42, 4, payload, 4);
   check(len == (2 + 5 + 4 + 1 + 2), "buildFrame length is %u for 4 byte payload", len);
   check(DLE == frame[0] && STX == frame[1], "frame starts with DLE STX");
   check(DLE == frame[len - 2] && ETX == frame[len - 1], "frame ends with DLE ETX");
@@ -375,22 +375,22 @@ testProtocolFraming()
         "frame header holds type, channel and sequence");
 
   // CRC check on the destuffed content (type..payload crc)
-  check(0 != can4vscp_checkCRC(frame + 2, (uint16_t)(len - 4)),
+  check(0 != vscp_can4vscp_check_crc(frame + 2, (uint16_t)(len - 4)),
         "checkCRC accepts a valid frame");
 
   // Corrupt one payload byte - CRC must fail
   uint8_t bad[128];
   memcpy(bad, frame, len);
   bad[7] ^= 0xff;
-  check(0 == can4vscp_checkCRC(bad + 2, (uint16_t)(len - 4)),
+  check(0 == vscp_can4vscp_check_crc(bad + 2, (uint16_t)(len - 4)),
         "checkCRC rejects a corrupted frame");
 
   // Zero length is invalid
-  check(0 == can4vscp_checkCRC(frame, 0), "checkCRC rejects zero length");
+  check(0 == vscp_can4vscp_check_crc(frame, 0), "checkCRC rejects zero length");
 
   // DLE byte stuffing: a payload containing DLE must be escaped
   const uint8_t dlePayload[] = { DLE, DLE, 0x55 };
-  len = can4vscp_buildFrame(frame, 2, 0, 1, 3, dlePayload, 3);
+  len = vscp_can4vscp_build_frame(frame, 2, 0, 1, 3, dlePayload, 3);
   int cntDLE = 0;
   for (uint16_t i = 2; i < (uint16_t)(len - 2); i++) {
     if (DLE == frame[i]) {
@@ -402,10 +402,10 @@ testProtocolFraming()
   // addWithEscape
   uint8_t buf[4];
   uint8_t crc = 0;
-  check(2 == can4vscp_addWithEscape(buf, DLE, &crc), "addWithEscape doubles DLE");
+  check(2 == vscp_can4vscp_add_escaped(buf, DLE, &crc), "addWithEscape doubles DLE");
   check(DLE == buf[0] && DLE == buf[1], "escaped DLE is DLE DLE");
   crc = 0;
-  check(1 == can4vscp_addWithEscape(buf, 0x55, &crc), "addWithEscape passes normal byte");
+  check(1 == vscp_can4vscp_add_escaped(buf, 0x55, &crc), "addWithEscape passes normal byte");
 }
 
 static void
@@ -490,7 +490,7 @@ testReceiveParsing()
                             0x00, 0x00, 0x02, 0x22, 2, 0xBB, 0xCC };
   loadReceivedFrame(obj, VSCP_SERIAL_DRIVER_FRAME_TYPE_MULTI_FRAME_CANAL,
                     sizeof(multi), multi, sizeof(multi));
-  obj.receiveCanalPayload(false);
+  obj.receiveCanalPayload();
   check(2 == obj.dataAvailable(), "multi frame gives two messages (got %d)", obj.dataAvailable());
   memset(&rx, 0, sizeof(rx));
   obj.readMsg(&rx);
@@ -503,7 +503,7 @@ testReceiveParsing()
   // Timestamped frame: all 32 timestamp bits are kept
   const uint8_t ts[] = { 0x00, 0x00, 0x03, 0x33, 0xF1, 0x23, 0x45, 0x67, 0 };
   loadReceivedFrame(obj, VSCP_SERIAL_DRIVER_FRAME_TYPE_CANAL_TIMESTAMP, sizeof(ts), ts, sizeof(ts));
-  obj.receiveCanalPayload(true);
+  obj.receiveCanalPayload();
   memset(&rx, 0, sizeof(rx));
   check(CANAL_ERROR_SUCCESS == obj.readMsg(&rx), "timestamped frame received");
   check(0x333 == rx.id && 0xF1234567 == rx.timestamp,
@@ -516,7 +516,7 @@ testReceiveParsing()
   const uint8_t shortPayload[] = { 0x00, 0x00, 0x04, 0x44, 1, 0x01, 0x00, 0x00 };
   loadReceivedFrame(obj, VSCP_SERIAL_DRIVER_FRAME_TYPE_MULTI_FRAME_CANAL,
                     0xffff, shortPayload, sizeof(shortPayload));
-  obj.receiveCanalPayload(false);
+  obj.receiveCanalPayload();
   check(1 == obj.dataAvailable(), "truncated payload gives only the complete frame (got %d)",
         obj.dataAvailable());
   obj.getStatistics(&stats);
@@ -526,7 +526,7 @@ testReceiveParsing()
   // dlc above 8 is rejected
   const uint8_t badDlc[] = { 0x00, 0x00, 0x05, 0x55, 9, 1, 2, 3, 4, 5, 6, 7, 8, 9 };
   loadReceivedFrame(obj, VSCP_SERIAL_DRIVER_FRAME_TYPE_CANAL, sizeof(badDlc), badDlc, sizeof(badDlc));
-  obj.receiveCanalPayload(false);
+  obj.receiveCanalPayload();
   check(0 == obj.dataAvailable(), "frame with dlc 9 is dropped");
 
   obj.m_bOpen = false;
@@ -964,10 +964,10 @@ testLogAndBaudHelpers()
   check(spdlog::level::err == can4vscp_parseLogLevel("nonsense", spdlog::level::err),
         "unknown level gives the default");
 
-  check(115200 == can4vscp_baudrateFromCode(SET_BAUDRATE_115200), "code 0 is 115200 baud");
-  check(625000 == can4vscp_baudrateFromCode(SET_BAUDRATE_625000), "code 6 is 625000 baud");
-  check(57600 == can4vscp_baudrateFromCode(SET_BAUDRATE_57600), "code 12 is 57600 baud");
-  check(0 == can4vscp_baudrateFromCode(SET_BAUDRATE_MAX), "code 13 is invalid");
+  check(115200 == vscp_can4vscp_baudrate_from_code(VSCP_CAN4VSCP_BAUDRATE_115200), "code 0 is 115200 baud");
+  check(625000 == vscp_can4vscp_baudrate_from_code(VSCP_CAN4VSCP_BAUDRATE_625000), "code 6 is 625000 baud");
+  check(57600 == vscp_can4vscp_baudrate_from_code(VSCP_CAN4VSCP_BAUDRATE_57600), "code 12 is 57600 baud");
+  check(0 == vscp_can4vscp_baudrate_from_code(VSCP_CAN4VSCP_BAUDRATE_MAX), "code 13 is invalid");
 }
 
 // ---------------------------------------------------------------------------

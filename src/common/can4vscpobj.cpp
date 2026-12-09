@@ -259,7 +259,7 @@ CCan4VSCPObj::CCan4VSCPObj()
   m_filter = 0;
   m_mask   = 0;
 
-  m_nBaud = SET_BAUDRATE_115200;
+  m_nBaud = VSCP_CAN4VSCP_BAUDRATE_115200;
 
   // Default capabilities of connected device
   m_caps.maxVscpFrames  = 1; // We expect: One VSCP frame handled.
@@ -269,8 +269,7 @@ CCan4VSCPObj::CCan4VSCPObj()
   m_bOpen     = false;
   m_bStrict   = false;
 
-  m_RxMsgState    = INCOMING_STATE_NONE;
-  m_RxMsgSubState = INCOMING_SUBSTATE_NONE;
+  vscp_can4vscp_decoder_init(&m_decoder, m_bufferMsgRcv, sizeof(m_bufferMsgRcv));
 
   m_sequencyno = 0; // No frames sent yet
 
@@ -428,7 +427,7 @@ CCan4VSCPObj::cleanup()
 //
 // baudrate
 // ========
-// Code for the serial link baud rate (SET_BAUDRATE_...). Default is
+// Code for the serial link baud rate (VSCP_CAN4VSCP_BAUDRATE_...). Default is
 // 0 = 115200. The adapter always starts at 115200; for another code
 // the link is switched after open, see switchLinkBaudrate().
 //
@@ -503,7 +502,7 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
   m_log->debug("[vscpl1drv-can4vscp] Opening CAN4VSCP driver with config: {}", pConfig ? pConfig : "NULL");
 
   cmdResponseMsg Msg;
-  m_nBaud    = SET_BAUDRATE_115200;
+  m_nBaud    = VSCP_CAN4VSCP_BAUDRATE_115200;
   m_initFlag = flags;
 
   // Enable strict mode if asked to
@@ -512,8 +511,7 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
     m_log->debug("[vscpl1drv-can4vscp] Strict mode enabled.");
   }
 
-  m_RxMsgState    = INCOMING_STATE_NONE;
-  m_RxMsgSubState = INCOMING_SUBSTATE_NONE;
+  vscp_can4vscp_decoder_init(&m_decoder, m_bufferMsgRcv, sizeof(m_bufferMsgRcv));
 
   // Save configuration string & set default values
 #ifdef WIN32
@@ -577,8 +575,8 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
   if ((NULL != p) && *p) {
     m_nBaud = atoi(p);
     // Check if a valid code
-    if (m_nBaud > (SET_BAUDRATE_MAX - 1)) {
-      m_nBaud = SET_BAUDRATE_115200;
+    if (m_nBaud > (VSCP_CAN4VSCP_BAUDRATE_MAX - 1)) {
+      m_nBaud = VSCP_CAN4VSCP_BAUDRATE_115200;
     }
   }
 
@@ -645,7 +643,7 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
   if (logConfig.bUdp) {
     m_log->debug("[vscpl1drv-can4vscp] UDP debug output to {}:{}", logConfig.udpHost, logConfig.udpPort);
   }
-  m_log->debug("[vscpl1drv-can4vscp] Using baud rate code: {} ({} baud)", m_nBaud, can4vscp_baudrateFromCode(m_nBaud));
+  m_log->debug("[vscpl1drv-can4vscp] Using baud rate code: {} ({} baud)", m_nBaud, vscp_can4vscp_baudrate_from_code(m_nBaud));
 
   m_log->debug("[vscpl1drv-can4vscp] About to open serial interface.");
 
@@ -774,12 +772,12 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
   // An adapter that was not reset since the driver last switched it
   // still runs at the configured baud rate
   bool bAtConfiguredBaudrate = false;
-  if (!bFound && (SET_BAUDRATE_115200 != m_nBaud) && setHostBaudrate(m_nBaud)) {
+  if (!bFound && (VSCP_CAN4VSCP_BAUDRATE_115200 != m_nBaud) && setHostBaudrate(m_nBaud)) {
     m_log->debug("[vscpl1drv-can4vscp] No answer at 115200 baud, trying {} baud.",
-                 can4vscp_baudrateFromCode(m_nBaud));
+                 vscp_can4vscp_baudrate_from_code(m_nBaud));
     bFound = bAtConfiguredBaudrate = probeAdapter(3);
     if (!bFound) {
-      setHostBaudrate(SET_BAUDRATE_115200);
+      setHostBaudrate(VSCP_CAN4VSCP_BAUDRATE_115200);
     }
   }
 
@@ -814,7 +812,7 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
 
     uint8_t conf = 1;
     m_log->debug("[vscpl1drv-can4vscp] Sending timestamp enable command.");
-    if (!sendConfigWait(VSCP_DRIVER_CONFIG_TIMESTAMP, &conf, 1, &Msg, 500)) {
+    if (!sendConfigWait(VSCP_CAN4VSCP_CONFIG_TIMESTAMP, &conf, 1, &Msg, 500)) {
       // Failure
       m_log->error("[vscpl1drv-can4vscp] Enable of timestamp failed.");
       if (m_bStrict) {
@@ -829,7 +827,7 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
   }
 
   // If a non standard baud rate is configured we switch the serial link here
-  if ((SET_BAUDRATE_115200 != m_nBaud) && !bAtConfiguredBaudrate) {
+  if ((VSCP_CAN4VSCP_BAUDRATE_115200 != m_nBaud) && !bAtConfiguredBaudrate) {
     if (!switchLinkBaudrate()) {
       m_log->error("[vscpl1drv-can4vscp] Switch of serial link baud rate failed.");
       if (m_bStrict) {
@@ -850,7 +848,7 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
 
     case 1:
       m_log->debug("[vscpl1drv-can4vscp] Setting interface to listen mode.");
-      if (!sendCommandWait(VSCP_CAN4VSCP_DRIVER_COMMAND_LISTEN, NULL, 0, &Msg, 1000)) {
+      if (!sendCommandWait(VSCP_CAN4VSCP_COMMAND_LISTEN, NULL, 0, &Msg, 1000)) {
         // Failure
         m_log->error("[vscpl1drv-can4vscp] Failed to open device in listen mode");
         if (m_bStrict) {
@@ -865,7 +863,7 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
       break;
 
     case 2:
-      if (!sendCommandWait(VSCP_CAN4VSCP_DRIVER_COMMAND_LOOPBACK, NULL, 0, &Msg, 1000)) {
+      if (!sendCommandWait(VSCP_CAN4VSCP_COMMAND_LOOPBACK, NULL, 0, &Msg, 1000)) {
         // Failure
         m_log->error("[vscpl1drv-can4vscp] Failed to open device in loopback mode.");
         if (m_bStrict) {
@@ -882,7 +880,7 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
 
     case 0:
     default:
-      if (!sendCommandWait(VSCP_CAN4VSCP_DRIVER_COMMAND_OPEN, NULL, 0, &Msg, 1000)) {
+      if (!sendCommandWait(VSCP_CAN4VSCP_COMMAND_OPEN, NULL, 0, &Msg, 1000)) {
         // Failure
         m_log->error("[vscpl1drv-can4vscp] Failed to open device in standard mode.");
         if (m_bStrict) {
@@ -919,7 +917,7 @@ CCan4VSCPObj::close(void)
   }
 
   m_log->debug("[vscpl1drv-can4vscp] Sending close command to the device.");
-  sendCommandWait(VSCP_CAN4VSCP_DRIVER_COMMAND_CLOSE, NULL, 0, &Msg, 1000);
+  sendCommandWait(VSCP_CAN4VSCP_COMMAND_CLOSE, NULL, 0, &Msg, 1000);
 
   m_bRun  = false;
   m_bOpen = false;
@@ -993,10 +991,10 @@ CCan4VSCPObj::softOpen()
   // With a non standard baud rate, an adapter that has restarted runs
   // at 115200 baud again and nothing gets through until the link is
   // switched back to the configured rate
-  if ((SET_BAUDRATE_115200 != m_nBaud) && !probeAdapter(1)) {
+  if ((VSCP_CAN4VSCP_BAUDRATE_115200 != m_nBaud) && !probeAdapter(1)) {
     m_log->debug("[vscpl1drv-can4vscp] Soft open: no answer at {} baud, retrying at 115200.",
-                 can4vscp_baudrateFromCode(m_nBaud));
-    if (!setHostBaudrate(SET_BAUDRATE_115200) || !switchLinkBaudrate()) {
+                 vscp_can4vscp_baudrate_from_code(m_nBaud));
+    if (!setHostBaudrate(VSCP_CAN4VSCP_BAUDRATE_115200) || !switchLinkBaudrate()) {
       // We don't close the serial channel but try again later. Go back
       // to the configured rate so an adapter that is still running at
       // that rate is found next time.
@@ -1009,7 +1007,7 @@ CCan4VSCPObj::softOpen()
   if (m_initFlag & CAN4VSCP_FLAG_ENABLE_TIMESTAMP) {
 
     uint8_t conf = 1;
-    if (!sendConfigWait(VSCP_DRIVER_CONFIG_TIMESTAMP, &conf, 1, &Msg, 500)) {
+    if (!sendConfigWait(VSCP_CAN4VSCP_CONFIG_TIMESTAMP, &conf, 1, &Msg, 500)) {
       // Failure
       // We don't close the serial channel but
       // instead try again later
@@ -1024,7 +1022,7 @@ CCan4VSCPObj::softOpen()
   switch (m_initFlag & 0x03) {
 
     case 1:
-      if (!sendCommandWait(VSCP_CAN4VSCP_DRIVER_COMMAND_LISTEN, NULL, 0, &Msg, 1000)) {
+      if (!sendCommandWait(VSCP_CAN4VSCP_COMMAND_LISTEN, NULL, 0, &Msg, 1000)) {
         // Failure
         // We don't close the serial channel but
         // instead try again later
@@ -1033,7 +1031,7 @@ CCan4VSCPObj::softOpen()
       break;
 
     case 2:
-      if (!sendCommandWait(VSCP_CAN4VSCP_DRIVER_COMMAND_LOOPBACK, NULL, 0, &Msg, 1000)) {
+      if (!sendCommandWait(VSCP_CAN4VSCP_COMMAND_LOOPBACK, NULL, 0, &Msg, 1000)) {
         // Failure
         // We don't close the serial channel but
         // instead try again later
@@ -1043,7 +1041,7 @@ CCan4VSCPObj::softOpen()
 
     case 0:
     default:
-      if (!sendCommandWait(VSCP_CAN4VSCP_DRIVER_COMMAND_OPEN, NULL, 0, &Msg, 1000)) {
+      if (!sendCommandWait(VSCP_CAN4VSCP_COMMAND_OPEN, NULL, 0, &Msg, 1000)) {
         // Failure
         // We don't close the serial channel but
         // instead try again later
@@ -1124,7 +1122,7 @@ CCan4VSCPObj::OpenSerialInterface(void)
 bool
 CCan4VSCPObj::setHostBaudrate(uint8_t code)
 {
-  const uint32_t baudrate = can4vscp_baudrateFromCode(code);
+  const uint32_t baudrate = vscp_can4vscp_baudrate_from_code(code);
   if (0 == baudrate) {
     m_log->error("[vscpl1drv-can4vscp] Invalid baud rate code {}", code);
     return false;
@@ -1154,7 +1152,7 @@ CCan4VSCPObj::probeAdapter(int tries)
   cmdResponseMsg msg;
 
   for (int i = 0; i < tries; i++) {
-    if (sendCommandWait(VSCP_CAN4VSCP_DRIVER_COMMAND_NOOP, NULL, 0, &msg, 500)) {
+    if (sendCommandWait(VSCP_CAN4VSCP_COMMAND_NOOP, NULL, 0, &msg, 500)) {
       return true;
     }
     SLEEP(100);
@@ -1172,10 +1170,10 @@ CCan4VSCPObj::switchLinkBaudrate(void)
   cmdResponseMsg msg;
   uint8_t conf = m_nBaud;
 
-  m_log->debug("[vscpl1drv-can4vscp] Switching serial link to {} baud", can4vscp_baudrateFromCode(m_nBaud));
+  m_log->debug("[vscpl1drv-can4vscp] Switching serial link to {} baud", vscp_can4vscp_baudrate_from_code(m_nBaud));
 
   // The adapter ACKs at the old rate and then switches
-  if (!sendConfigWait(VSCP_DRIVER_CONFIG_BAUDRATE, &conf, 1, &msg, 500)) {
+  if (!sendConfigWait(VSCP_CAN4VSCP_CONFIG_BAUDRATE, &conf, 1, &msg, 500)) {
     m_log->error("[vscpl1drv-can4vscp] Adapter did not accept baud rate code {}", m_nBaud);
     return false;
   }
@@ -1187,11 +1185,11 @@ CCan4VSCPObj::switchLinkBaudrate(void)
   // Give the adapter time to reopen its port, then check the link
   SLEEP(20);
   if (!probeAdapter(3)) {
-    m_log->error("[vscpl1drv-can4vscp] Adapter does not answer at {} baud", can4vscp_baudrateFromCode(m_nBaud));
+    m_log->error("[vscpl1drv-can4vscp] Adapter does not answer at {} baud", vscp_can4vscp_baudrate_from_code(m_nBaud));
     return false;
   }
 
-  m_log->debug("[vscpl1drv-can4vscp] Serial link running at {} baud", can4vscp_baudrateFromCode(m_nBaud));
+  m_log->debug("[vscpl1drv-can4vscp] Serial link running at {} baud", vscp_can4vscp_baudrate_from_code(m_nBaud));
   return true;
 }
 
@@ -1542,11 +1540,9 @@ CCan4VSCPObj::getDeviceCapabilities(void)
 {
   uint8_t sendData[CAN4VSCP_SEND_BUFFER_SIZE];
 
-  // Payload: Our capabilities
-  const uint8_t payload[2] = { 1, 10 };
-  const uint8_t saveseq    = m_sequencyno; // Sequence used for this frame
-  const uint16_t len =
-    can4vscp_buildFrame(sendData, VSCP_SERIAL_DRIVER_FRAME_TYPE_CAPS_REQUEST, 0, m_sequencyno++, 2, payload, 2);
+  // Our capabilities: one VSCP event and up to ten CAN frames per frame
+  const uint8_t saveseq = m_sequencyno; // Sequence used for this frame
+  const uint16_t len    = vscp_can4vscp_build_caps_request(sendData, m_sequencyno++, 1, 10);
 
   // Empty reply list
   LOCK_MUTEX(m_responseMutex);
@@ -1575,17 +1571,17 @@ CCan4VSCPObj::getDeviceCapabilities(void)
 
     if (bResponse) {
 
-      if ((VSCP_SERIAL_DRIVER_CAPS_SIZE == msgResponse.sizePayload) && (saveseq == msgResponse.seq) &&
-          (VSCP_SERIAL_DRIVER_FRAME_TYPE_CAPS_RESPONSE == msgResponse.op)) {
+      vscp_can4vscp_frame_t frame;
+      memset(&frame, 0, sizeof(frame));
+      frame.type       = msgResponse.op;
+      frame.seq        = msgResponse.seq;
+      frame.payload    = msgResponse.payload;
+      frame.lenPayload = msgResponse.sizePayload;
 
-        m_caps.maxVscpFrames = (((uint16_t) msgResponse.payload[0]) << 8) + msgResponse.payload[1];
-        if (!m_caps.maxVscpFrames)
-          m_caps.maxVscpFrames = 1; // Zero not allowed
-
-        m_caps.maxCanalFrames = (((uint16_t) msgResponse.payload[2]) << 8) + msgResponse.payload[3];
-        if (!m_caps.maxCanalFrames)
-          m_caps.maxCanalFrames = 1; // Zero not allowed
-
+      vscp_can4vscp_caps_t caps;
+      if ((saveseq == msgResponse.seq) && (VSCP_CAN4VSCP_OK == vscp_can4vscp_parse_caps(&frame, &caps))) {
+        m_caps.maxVscpFrames  = caps.maxVscpFrames; // Never zero
+        m_caps.maxCanalFrames = caps.maxCanalFrames;
         return true;
       }
     }
@@ -1653,7 +1649,7 @@ CCan4VSCPObj::sendCommand(uint8_t cmdcode, uint8_t *pParam, uint8_t size)
     lenPayload += size;
   }
 
-  const uint16_t len = can4vscp_buildFrame(sendData,
+  const uint16_t len = vscp_can4vscp_build_frame(sendData,
                                            VSCP_SERIAL_DRIVER_FRAME_TYPE_COMMAND,
                                            0,
                                            m_sequencyno++,
@@ -1739,7 +1735,7 @@ CCan4VSCPObj::sendConfig(uint8_t codeConfig, uint8_t *pParam, uint8_t size)
     lenPayload += size;
   }
 
-  const uint16_t len = can4vscp_buildFrame(sendData,
+  const uint16_t len = vscp_can4vscp_build_frame(sendData,
                                            VSCP_SERIAL_DRIVER_FRAME_TYPE_CONFIGURE,
                                            0,
                                            m_sequencyno++,
@@ -1819,7 +1815,7 @@ CCan4VSCPObj::sendConfigWait(uint8_t codeConfig, uint8_t *pParam, uint8_t size, 
 
 bool
 CCan4VSCPObj::checkCRC(void)
-{ return (0 != can4vscp_checkCRC(m_bufferMsgRcv, m_lengthMsgRcv)); }
+{ return (0 != vscp_can4vscp_check_crc(m_bufferMsgRcv, m_lengthMsgRcv)); }
 
 ///////////////////////////////////////////////////////////////////////////////
 // sendACK
@@ -1831,7 +1827,7 @@ CCan4VSCPObj::sendACK(uint8_t seq)
 {
   uint8_t sendData[16];
 
-  const uint16_t len = can4vscp_buildFrame(sendData, VSCP_SERIAL_DRIVER_FRAME_TYPE_ACK, 0, seq, 0, NULL, 0);
+  const uint16_t len = vscp_can4vscp_build_empty_frame(sendData, VSCP_SERIAL_DRIVER_FRAME_TYPE_ACK, seq);
 
   // Send the event (sendMsg serializes port access)
   sendMsg(sendData, len);
@@ -1847,7 +1843,7 @@ CCan4VSCPObj::sendNACK(uint8_t seq)
 {
   uint8_t sendData[16];
 
-  const uint16_t len = can4vscp_buildFrame(sendData, VSCP_SERIAL_DRIVER_FRAME_TYPE_NACK, 0, seq, 0, NULL, 0);
+  const uint16_t len = vscp_can4vscp_build_empty_frame(sendData, VSCP_SERIAL_DRIVER_FRAME_TYPE_NACK, seq);
 
   // Send the event (sendMsg serializes port access)
   sendMsg(sendData, len);
@@ -1863,7 +1859,7 @@ CCan4VSCPObj::sendNoopFrame(void)
 {
   uint8_t sendData[16];
 
-  const uint16_t len = can4vscp_buildFrame(sendData, VSCP_SERIAL_DRIVER_FRAME_TYPE_NOOP, 0, m_sequencyno++, 0, NULL, 0);
+  const uint16_t len = vscp_can4vscp_build_empty_frame(sendData, VSCP_SERIAL_DRIVER_FRAME_TYPE_NOOP, m_sequencyno++);
 
   // Send the event (sendMsg serializes port access)
   sendMsg(sendData, len);
@@ -1881,10 +1877,10 @@ CCan4VSCPObj::addToResponseQueue(void)
 
     LOCK_MUTEX(m_responseMutex);
     if (msgResponseInfo.bWaitingForAckNack &&
-        (msgResponseInfo.channel == m_bufferMsgRcv[VSCP_CAN4VSCP_DRIVER_POS_FRAME_CHANNEL]) &&
-        (msgResponseInfo.seq == m_bufferMsgRcv[VSCP_CAN4VSCP_DRIVER_POS_FRAME_SEQUENCY])) {
+        (msgResponseInfo.channel == m_bufferMsgRcv[VSCP_SERIAL_DRIVER_POS_FRAME_CHANNEL]) &&
+        (msgResponseInfo.seq == m_bufferMsgRcv[VSCP_SERIAL_DRIVER_POS_FRAME_SEQUENCY])) {
 
-      if (VSCP_SERIAL_DRIVER_FRAME_TYPE_ACK == m_bufferMsgRcv[VSCP_CAN4VSCP_DRIVER_POS_FRAME_TYPE]) {
+      if (VSCP_SERIAL_DRIVER_FRAME_TYPE_ACK == m_bufferMsgRcv[VSCP_SERIAL_DRIVER_POS_FRAME_TYPE]) {
 
         //  Positive things happens here
         msgResponseInfo.bAck               = true;
@@ -1895,7 +1891,7 @@ CCan4VSCPObj::addToResponseQueue(void)
         semaphorePost(&m_transmitAckNackSem);
 #endif
       }
-      else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_NACK == m_bufferMsgRcv[VSCP_CAN4VSCP_DRIVER_POS_FRAME_TYPE]) {
+      else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_NACK == m_bufferMsgRcv[VSCP_SERIAL_DRIVER_POS_FRAME_TYPE]) {
 
         //  Negative things happen too, sometimes
         msgResponseInfo.bAck               = false;
@@ -1916,13 +1912,13 @@ CCan4VSCPObj::addToResponseQueue(void)
     dllnode *pNode = new dllnode;
     if (NULL != pNode) {
 
-      pMsg->op          = m_bufferMsgRcv[VSCP_CAN4VSCP_DRIVER_POS_FRAME_TYPE];
-      pMsg->channel     = m_bufferMsgRcv[VSCP_CAN4VSCP_DRIVER_POS_FRAME_CHANNEL];
-      pMsg->seq         = m_bufferMsgRcv[VSCP_CAN4VSCP_DRIVER_POS_FRAME_SEQUENCY];
+      pMsg->op          = m_bufferMsgRcv[VSCP_SERIAL_DRIVER_POS_FRAME_TYPE];
+      pMsg->channel     = m_bufferMsgRcv[VSCP_SERIAL_DRIVER_POS_FRAME_CHANNEL];
+      pMsg->seq         = m_bufferMsgRcv[VSCP_SERIAL_DRIVER_POS_FRAME_SEQUENCY];
       pMsg->sizePayload = ((uint16_t) m_bufferMsgRcv[3] << 8) + m_bufferMsgRcv[4];
 
       // Copy no more than was received and fits in the response
-      int lenCopy = (int) m_lengthMsgRcv - (VSCP_CAN4VSCP_DRIVER_POS_FRAME_PAYLOAD + 1);
+      int lenCopy = (int) m_lengthMsgRcv - (VSCP_SERIAL_DRIVER_POS_FRAME_PAYLOAD + 1);
       if (lenCopy > pMsg->sizePayload) {
         lenCopy = pMsg->sizePayload;
       }
@@ -1930,7 +1926,7 @@ CCan4VSCPObj::addToResponseQueue(void)
         lenCopy = sizeof(pMsg->payload);
       }
       if (lenCopy > 0) {
-        memcpy(pMsg->payload, m_bufferMsgRcv + VSCP_CAN4VSCP_DRIVER_POS_FRAME_PAYLOAD, lenCopy);
+        memcpy(pMsg->payload, m_bufferMsgRcv + VSCP_SERIAL_DRIVER_POS_FRAME_PAYLOAD, lenCopy);
       }
 
       pNode->pObject = pMsg;
@@ -2012,87 +2008,22 @@ CCan4VSCPObj::serialData2StateMachine(void)
   // Linux sets cnt ==-1 if no data, can be error code also
   while (cnt > 0) {
 
-    switch (m_RxMsgState) {
+    switch (vscp_can4vscp_decoder_feed(&m_decoder, c)) {
 
-        // We are virgin - no package start received yet
-      case INCOMING_STATE_NONE:
+      case VSCP_CAN4VSCP_DECODER_FRAME:
+        m_lengthMsgRcv = m_decoder.len;
+        m_log->trace(" ***FRAME*** ");
+        return true;
 
-        if ((INCOMING_SUBSTATE_NONE == m_RxMsgSubState) && (DLE == c)) {
-          m_log->trace("STATE_NONE/SUBSTATE_DLE");
-          m_RxMsgSubState = INCOMING_SUBSTATE_DLE;
-        }
-        else if ((INCOMING_SUBSTATE_DLE == m_RxMsgSubState) && (STX == c)) {
-          m_log->trace("STATE_STX/SUBSTATE_NONE");
-          m_RxMsgState    = INCOMING_STATE_STX;
-          m_RxMsgSubState = INCOMING_SUBSTATE_NONE;
-          m_lengthMsgRcv  = 0;
-        }
-        else {
-          m_log->trace("STATE_NONE/SUBSTATE_NONE");
-          m_lengthMsgRcv  = 0;
-          m_RxMsgState    = INCOMING_STATE_NONE;
-          m_RxMsgSubState = INCOMING_SUBSTATE_NONE;
-        }
+      case VSCP_CAN4VSCP_DECODER_OVERFLOW:
+        m_log->trace("Frame too long, dropped");
         break;
 
-        // We have received package start but not end
-      case INCOMING_STATE_STX:
-
-        if ((INCOMING_SUBSTATE_NONE == m_RxMsgSubState) && (DLE == c)) {
-          m_log->trace("STATE_STX/SUBSTATE_DLE");
-          m_RxMsgSubState = INCOMING_SUBSTATE_DLE;
-        }
-        else if ((INCOMING_SUBSTATE_DLE == m_RxMsgSubState) && (STX == c)) {
-          // This is strange as a DLE STX is not expected here
-          // We try to sync up again...
-          m_log->trace("STATE_STX/SUBSTATE_NONE");
-          m_RxMsgState    = INCOMING_STATE_STX;
-          m_RxMsgSubState = INCOMING_SUBSTATE_NONE;
-          m_lengthMsgRcv  = 0;
-        }
-        else if ((INCOMING_SUBSTATE_DLE == m_RxMsgSubState) && (ETX == c)) {
-
-          // We have a packet
-          m_log->trace("STATE_NONE/SUBSTATE_NONE");
-          m_RxMsgState    = INCOMING_STATE_NONE;
-          m_RxMsgSubState = INCOMING_SUBSTATE_NONE;
-          m_log->trace(" ***FRAME*** \n");
-          return true;
-        }
-        else if ((INCOMING_SUBSTATE_DLE == m_RxMsgSubState) && (DLE == c)) {
-          // Byte stuffed DLE  i.e. DLE DLE == DLE
-          m_log->trace("STATE_STX/SUBSTATE_NONE");
-          m_RxMsgSubState = INCOMING_SUBSTATE_NONE;
-          if (m_lengthMsgRcv < sizeof(m_bufferMsgRcv)) {
-            m_bufferMsgRcv[m_lengthMsgRcv++] = c;
-          }
-          else {
-            // This packet has wrong format as it has
-            // too many data bytes - start all over!
-            m_log->trace("STATE_NONE/SUBSTATE_NONE");
-            m_lengthMsgRcv  = 0;
-            m_RxMsgState    = INCOMING_STATE_NONE;
-            m_RxMsgSubState = INCOMING_SUBSTATE_NONE;
-          }
-        } // We come here if data is received
-        else {
-          m_log->trace("STATE_STX/SUBSTATE_NONE");
-          m_RxMsgSubState = INCOMING_SUBSTATE_NONE;
-          if (m_lengthMsgRcv < sizeof(m_bufferMsgRcv)) {
-            m_bufferMsgRcv[m_lengthMsgRcv++] = c;
-          }
-          else {
-            // This packet has wrong format as it has
-            // too many data bytes - start over!
-            m_lengthMsgRcv = 0;
-            m_log->trace("STATE_NONE/SUBSTATE_NONE");
-            m_RxMsgState    = INCOMING_STATE_NONE;
-            m_RxMsgSubState = INCOMING_SUBSTATE_NONE;
-          }
-        }
+      case VSCP_CAN4VSCP_DECODER_FRAMING:
+        m_log->trace("Bad escape sequence, frame dropped");
         break;
 
-      case INCOMING_STATE_ETX:
+      default:
         break;
     }
 
@@ -2151,38 +2082,27 @@ CCan4VSCPObj::serialData2StateMachine(void)
 // Parse the CANAL frame(s) in the payload of the frame in m_bufferMsgRcv
 // and put them in the receive queue. Each frame in the payload is
 //
-//   id(4) [+ timestamp(4) if bTimestamp] + dlc(1) + data(dlc)
+//   id(4) [+ timestamp(4) for the _TIMESTAMP frame types] + dlc(1) + data(dlc)
 //
 // Parsing never goes past the payload bytes actually received.
 //
 
 void
-CCan4VSCPObj::receiveCanalPayload(bool bTimestamp)
+CCan4VSCPObj::receiveCanalPayload(void)
 {
-  const long declared  = ((long) m_bufferMsgRcv[VSCP_CAN4VSCP_DRIVER_POS_FRAME_SIZE_PAYLOAD_MSB] << 8) +
-                        m_bufferMsgRcv[VSCP_CAN4VSCP_DRIVER_POS_FRAME_SIZE_PAYLOAD_LSB];
-  const long available = (long) m_lengthMsgRcv - (VSCP_CAN4VSCP_DRIVER_POS_FRAME_PAYLOAD + 1);
-  long sizePayload     = (declared < available) ? declared : available;
+  vscp_can4vscp_frame_t frame;
+  vscp_can4vscp_canal_msg_t can;
+  uint16_t pos = 0;
+  int rv;
 
-  const uint8_t *posFrame = m_bufferMsgRcv + VSCP_CAN4VSCP_DRIVER_POS_FRAME_PAYLOAD;
-  const int posDlc        = bTimestamp ? 8 : 4;
+  if (VSCP_CAN4VSCP_OK != vscp_can4vscp_parse_frame(m_bufferMsgRcv, m_lengthMsgRcv, &frame)) {
+    return;
+  }
 
-  while (sizePayload > 0) {
+  const bool bTimestamp = (VSCP_SERIAL_DRIVER_FRAME_TYPE_CANAL_TIMESTAMP == frame.type) ||
+                          (VSCP_SERIAL_DRIVER_FRAME_TYPE_MULTI_FRAME_CANAL_TIMESTAMP == frame.type);
 
-    // The frame header (up to and including dlc) must be present
-    if (sizePayload <= posDlc) {
-      m_stat.cntOverruns++;
-      break; // Truncated payload
-    }
-
-    const uint8_t dataLen = posFrame[posDlc];
-    const long frameSize  = posDlc + 1 + dataLen;
-
-    // Guard: CAN data cannot exceed 8 bytes and must be in the payload
-    if ((dataLen > 8) || (frameSize > sizePayload)) {
-      m_stat.cntOverruns++;
-      break; // Corrupt payload structure inside frame, abandon parse
-    }
+  while (1 == (rv = vscp_can4vscp_get_canal_msg(&frame, &pos, &can))) {
 
     if (m_receiveList.nCount < CAN4VSCP_MAX_RCVMSG) {
 
@@ -2191,23 +2111,13 @@ CCan4VSCPObj::receiveCanalPayload(bool bTimestamp)
       memset(pMsg, 0, sizeof(canalMsg));
 
       // Always extended
-      pMsg->flags = CANAL_IDFLAG_EXTENDED;
-      pMsg->obid  = 0;
-
-      pMsg->id = (((uint32_t) posFrame[0] << 24) & 0x1f000000) | ((uint32_t) posFrame[1] << 16) |
-                 ((uint32_t) posFrame[2] << 8) | (uint32_t) posFrame[3];
-
-      if (bTimestamp) {
-        pMsg->timestamp = ((uint32_t) posFrame[4] << 24) | ((uint32_t) posFrame[5] << 16) |
-                          ((uint32_t) posFrame[6] << 8) | (uint32_t) posFrame[7];
-      }
-      else {
-        pMsg->timestamp = getClockMicroSeconds();
-      }
-
-      pMsg->sizeData = dataLen;
-      if (dataLen) {
-        memcpy((void *) pMsg->data, posFrame + posDlc + 1, dataLen);
+      pMsg->flags     = CANAL_IDFLAG_EXTENDED;
+      pMsg->obid      = 0;
+      pMsg->id        = can.id;
+      pMsg->timestamp = bTimestamp ? can.timestamp : getClockMicroSeconds();
+      pMsg->sizeData  = can.sizeData;
+      if (can.sizeData) {
+        memcpy((void *) pMsg->data, can.data, can.sizeData);
       }
 
       if (doFilter(pMsg)) {
@@ -2224,7 +2134,7 @@ CCan4VSCPObj::receiveCanalPayload(bool bTimestamp)
         UNLOCK_MUTEX(m_receiveMutex);
 
         // Update statistics
-        m_stat.cntReceiveData += dataLen;
+        m_stat.cntReceiveData += can.sizeData;
         m_stat.cntReceiveFrames += 1;
       }
       else {
@@ -2237,10 +2147,10 @@ CCan4VSCPObj::receiveCanalPayload(bool bTimestamp)
       // No room in receive queue
       m_stat.cntOverruns++;
     }
+  }
 
-    // Always advance, also when the frame was dropped
-    sizePayload -= frameSize;
-    posFrame += frameSize;
+  if (VSCP_CAN4VSCP_ERROR_FORMAT == rv) {
+    m_stat.cntOverruns++; // Truncated or corrupt payload
   }
 }
 
@@ -2256,17 +2166,17 @@ CCan4VSCPObj::readSerialData(void)
   if (serialData2StateMachine()) {
 
     // Smallest valid frame: type, channel, seq, size (2) and CRC
-    if (m_lengthMsgRcv < (VSCP_CAN4VSCP_DRIVER_POS_FRAME_PAYLOAD + 1)) {
+    if (m_lengthMsgRcv < (VSCP_SERIAL_DRIVER_POS_FRAME_PAYLOAD + 1)) {
       m_log->trace("Runt frame ({} bytes) dropped", m_lengthMsgRcv);
       return;
     }
 
     // Payload bytes actually received (frame minus header and CRC)
-    const int lenPayload = m_lengthMsgRcv - (VSCP_CAN4VSCP_DRIVER_POS_FRAME_PAYLOAD + 1);
+    const int lenPayload = m_lengthMsgRcv - (VSCP_SERIAL_DRIVER_POS_FRAME_PAYLOAD + 1);
 
     m_log->trace("OP Operation={} payload={}", m_bufferMsgRcv[0], m_bufferMsgRcv[3] * 256 + m_bufferMsgRcv[4]);
     for (int g = 0; g < lenPayload; g++) {
-      m_log->trace("{:02X}", m_bufferMsgRcv[VSCP_CAN4VSCP_DRIVER_POS_FRAME_PAYLOAD + g]);
+      m_log->trace("{:02X}", m_bufferMsgRcv[VSCP_SERIAL_DRIVER_POS_FRAME_PAYLOAD + g]);
     }
 
     m_log->trace("CRC check");
@@ -2307,7 +2217,7 @@ CCan4VSCPObj::readSerialData(void)
 
       m_log->trace("CANAL message frame");
       m_activity = getClockMilliSeconds(); // activity
-      receiveCanalPayload(false);
+      receiveCanalPayload();
     }
     // Check for timestamped CANAL message frame
     //
@@ -2317,7 +2227,7 @@ CCan4VSCPObj::readSerialData(void)
 
       m_log->trace("Timestamped CANAL message frame");
       m_activity = getClockMilliSeconds(); // activity
-      receiveCanalPayload(true);
+      receiveCanalPayload();
     }
     // Check for VSCP event frame
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_VSCP_EVENT == (m_bufferMsgRcv[0])) {
@@ -2392,7 +2302,7 @@ CCan4VSCPObj::readSerialData(void)
 
       m_log->trace("Multiframe CANAL message frame");
       m_activity = getClockMilliSeconds(); // activity
-      receiveCanalPayload(false);
+      receiveCanalPayload();
     }
     // Check for multiframe CANAL message frame with timestamp
     //
@@ -2401,7 +2311,7 @@ CCan4VSCPObj::readSerialData(void)
 
       m_log->trace("Multiframe CANAL message frame with timestamp");
       m_activity = getClockMilliSeconds(); // activity
-      receiveCanalPayload(true);
+      receiveCanalPayload();
     }
     // Check for sent ACK frame
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_SENT_ACK == (m_bufferMsgRcv[0])) {
@@ -2468,8 +2378,6 @@ CCan4VSCPObj::readSerialData(void)
       addToResponseQueue();
     }
 
-    m_RxMsgState    = INCOMING_STATE_NONE; // reset state for next msg
-    m_RxMsgSubState = INCOMING_SUBSTATE_NONE;
 
   } // frame & crc
 }
@@ -2530,30 +2438,13 @@ transmitMessage(CCan4VSCPObj *pobj, uint8_t *pseq)
   // [len-1]  ETX
 
   uint8_t sendData[CAN4VSCP_SEND_BUFFER_SIZE]; // No Level II events in this driver
-  uint8_t payload[4 + 8];
-  uint16_t lenPayload = 0;
-
-  // id
-  payload[lenPayload++] = (msg.id >> 24) & 0xff;
-  payload[lenPayload++] = (msg.id >> 16) & 0xff;
-  payload[lenPayload++] = (msg.id >> 8) & 0xff;
-  payload[lenPayload++] = msg.id & 0xff;
 
   // Data (writeMsg rejects more than 8 bytes, clamp anyway)
   if (msg.sizeData > 8) {
     msg.sizeData = 8;
   }
-  for (int i = 0; i < msg.sizeData; i++) {
-    payload[lenPayload++] = msg.data[i];
-  }
 
-  const uint16_t len = can4vscp_buildFrame(sendData,
-                                           VSCP_SERIAL_DRIVER_FRAME_TYPE_CANAL,
-                                           0,
-                                           (*pseq)++,
-                                           (uint16_t) (4 + msg.sizeData),
-                                           payload,
-                                           lenPayload);
+  const uint16_t len = vscp_can4vscp_build_canal_frame(sendData, (*pseq)++, msg.id, msg.sizeData, msg.data);
 
   // Arm the ACK/NACK mechanism before the frame goes out so the
   // response cannot be missed
