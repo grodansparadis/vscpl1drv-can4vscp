@@ -57,6 +57,7 @@ typedef dispatch_semaphore_t vscp_sem_t;
 typedef sem_t vscp_sem_t;
 #endif
 #include <string.h>
+#include <limits.h>
 #include <pthread.h>
 #include <syslog.h>
 #include <com.h>
@@ -106,11 +107,16 @@ typedef sem_t vscp_sem_t;
 #define CAN4VSCP_DRIVER_MAX_VSCP_FRAMES  2
 #define CAN4VSCP_DRIVER_MAX_CANAL_FRAMES 10
 
-// Define soft open timeout in microsecons
-// If enabled i/f inactivity more than tyhis timeout
+// Soft open timeout in milliseconds
+// If enabled, i/f inactivity for more than this timeout
 // will reopen the i/f in a soft way and continue with
 // that until activity is detected.
-#define SOFT_OPEN_TIMOUT 120000 // Two minutes
+#define SOFT_OPEN_TIMEOUT 120000 // Two minutes
+
+// Size of a frame send buffer. Must hold the worst case byte stuffed
+// frame for a 256 byte payload (2 * (7 + 256) bytes, see
+// can4vscp_buildFrame).
+#define CAN4VSCP_SEND_BUFFER_SIZE 600
 
 // Driver info in BINHEX
 #ifdef WIN32
@@ -214,7 +220,7 @@ typedef sem_t vscp_sem_t;
 typedef struct {
   bool bWaitingForAckNack; // True if message is sent and waiting for ACK or NACK
   bool bAck;               // true if ACK is received, false if NACK
-  uint8_t seq;             // Sequency number for frame
+  uint8_t seq;             // Sequence number for frame
   uint8_t channel;         // Channel
 } msgResponseInfoStruct;
 
@@ -224,7 +230,7 @@ typedef struct {
 
 typedef struct {
   uint8_t op;           // Operation == frametype
-  uint8_t seq;          // Sequency number
+  uint8_t seq;          // Sequence number
   uint8_t channel;      // Channel
   uint16_t sizePayload; // Size of payload
   uint8_t payload[512]; // Message payload
@@ -274,7 +280,7 @@ public:
       softOpen
 
       Reopen the channel in case of adapter being restarted while
-      in operation.If power is briken for a can4vscp adapter it will be logically
+      in operation. If power is broken for a can4vscp adapter it will be logically
       closed. From this side the serial channel will be open. softOpen
       do a logical open (in case no traffic is detected). This will keep
       the connection open even in this case where a restart of the host
@@ -313,7 +319,7 @@ public:
   int writeMsgBlocking(canalMsg *pMsg, uint32_t Timeout);
 
   /*!
-      Read a message fro the device
+      Read a message from the device
       @param pcanalMsg Pointer to CAN message
       @return True on success.
    */
@@ -322,7 +328,7 @@ public:
   /*!
       Read a message from the device (Blocking)
       @param pcanalMsg Pointer to CAN message
-      @param timout Timout in milliseconds
+      @param timeout Timeout in milliseconds
       @return CANAL return code. CANAL_ERROR_SUCCESS on success.
    */
   int readMsgBlocking(canalMsg *pMsg, uint32_t timeout);
@@ -370,7 +376,7 @@ public:
 
       @param pMsg Pointer to response message
       @param cmdcode Command to wait for reply from
-      @param saveseq Sequency number when frame was sent.
+      @param saveseq Sequence number when frame was sent.
       @param timeout Timeout in milliseconds
       @return True on success
    */
@@ -401,7 +407,7 @@ public:
 
       @param pMsg Pointer to response message
       @param codeConfig Configuration code to wait for reply from
-      @param saveseq Sequency number when frame was sent.
+      @param saveseq Sequence number when frame was sent.
       @param timeout Timeout in milliseconds
       @return True on success
   */
@@ -435,13 +441,13 @@ public:
 
   /*!
       Send ACK
-      \param seq Sequency number
+      \param seq Sequence number
    */
   void sendACK(uint8_t seq);
 
   /*!
       Send NACK
-      \param seq Sequency number
+      \param seq Sequence number
    */
   void sendNACK(uint8_t seq);
 
@@ -478,7 +484,29 @@ public:
    */
   void readSerialData(void);
 
-  // Endiness functions
+  /*!
+      Parse the CANAL frame(s) in the payload of the received frame
+      in m_bufferMsgRcv and add them to the receive queue.
+      @param bTimestamp true if each frame carries a four byte timestamp
+   */
+  void receiveCanalPayload(bool bTimestamp);
+
+  /*!
+      Check if the serial port is open. Comm (Linux) marks a closed
+      port with fd == -1, and its isOpen() treats that as open, so the
+      fd is checked here instead.
+      @return true if the serial port is open.
+   */
+  bool isPortOpen(void)
+  {
+#ifdef WIN32
+    return m_com.isOpen() ? true : false;
+#else
+    return (m_com.getFD() >= 0);
+#endif
+  }
+
+  // Endianness functions
 
   int little_endian()
   {
@@ -597,19 +625,19 @@ public:
   msgResponseInfoStruct msgResponseInfo;
 
   /*!
-      Tread id Receive
+      Thread id Receive
    */
 #ifdef WIN32
-  HANDLE m_hTreadReceive;
+  HANDLE m_hThreadReceive;
 #else
   pthread_t m_threadIdReceive;
 #endif
 
   /*!
-      Tread id Transmit
+      Thread id Transmit
    */
 #ifdef WIN32
-  HANDLE m_hTreadTransmit;
+  HANDLE m_hThreadTransmit;
 #else
   pthread_t m_threadIdTransmit;
 #endif
@@ -692,7 +720,7 @@ public:
   uint32_t m_initFlag;
 
   /*!
-      Be strict and halt on all errors if bit 6
+      Be strict and halt on all errors if bit 7
       of initflags is set.
   */
   bool m_bStrict;
@@ -703,11 +731,6 @@ public:
 #else
   Comm m_com;
 
-  /*!
-      The can4vscp object MUTEX
-   */
-  pthread_mutex_t m_can4vscpObjMutex;
-
   int m_sfd;
 
 #endif
@@ -715,7 +738,14 @@ public:
   /*!
       Serial device name for the CAN4VSCP interface
    */
-  const char *m_pdeviceName;
+  char m_deviceName[PATH_MAX];
+
+#ifdef WIN32
+  /*!
+      COM port number for the CAN4VSCP interface (1 = COM1)
+   */
+  int m_nComPort;
+#endif
 
   /*!
       Configured baudrate
@@ -748,8 +778,8 @@ public:
   uint16_t m_lengthMsgRcv;
 
   /*!
-      Sequency number
-      This number is increase for every frame sent.
+      Sequence number
+      This number is increased for every frame sent.
    */
   uint8_t m_sequencyno;
 
@@ -770,4 +800,4 @@ public:
   std::atomic<uint32_t> m_activity;
 };
 
-#endif // !defined(IXXATVCI_H__6F5CD90E_ACF7_459A_9ACB_849A57595639__INCLUDED_)
+#endif // !defined(CAN4VSCPDRV_H__6F5CD90E_ACF7_459A_9ACB_849A57595639__INCLUDED_)

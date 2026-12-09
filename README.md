@@ -29,7 +29,7 @@ vscpl1drv-can4vscp.so
 
 vscpl1drv-can4vscp.dll 
 
-## Driver frp MacOS
+## Driver for macOS
 
 vscpl1drv-can4vscp.dylib
 
@@ -96,7 +96,7 @@ The second parameter is the serial baud rate and defaults to **5** which is the 
  | 38400    | 11   | 0,16%  | yes     | yes   |
  | 57600    | 12   | 0.94%  | yes     | yes   |
 
-Tests on Windows and Linux has been done on a Windows 10 machine and on a Ubuntu machine with the USB serial adapter that ship with [Frankfurt RS-232](http://www.grodansparadis.com/frankfurt/rs232/frankfurt-rs232.html).
+Tests on Windows and Linux have been done on a Windows 10 machine and on a Ubuntu machine with the USB serial adapter that ship with [Frankfurt RS-232](http://www.grodansparadis.com/frankfurt/rs232/frankfurt-rs232.html).
 
 ### Typical settings for VSCP daemon config for Linux
 
@@ -132,11 +132,12 @@ Tests on Windows and Linux has been done on a Windows 10 machine and on a Ubuntu
  | ----  | ----- |
  | Bit 0,1  | **Open Mode** <br> **0** - normal <br> **1** - Listen mode <br> **2** - Loopback mode <br> **3** - Reserved |
  | Bit 2    | If set the driver will not switch to VSCP mode. That is it must be in VSCP mode. Open will be faster. |
- | Bit 3    | If set the driver will wait for an ACK from the physical device for every sent frame. This will slow down sending but make transmission it very secure. |
+ | Bit 3    | If set the driver will wait for an ACK from the physical device for every sent frame. This will slow down sending but make transmission very secure. |
  | Bit 4    | Enable timestamp. The timestamp will be written by the hardware instead of the driver. |
  | Bit 5    | Enable hardware handshake.  |
- | Bit 6 | Enable strict mode. Driver will terminate on all errors.  |
- | Bit 7-31 | Reserved.  |
+ | Bit 6    | Enable reopen. If the interface has been inactive for two minutes the driver reopens it logically (soft open). |
+ | Bit 7    | Enable strict mode. Driver will terminate on all errors.  |
+ | Bit 8-31 | Reserved.  |
 
 
 ## Status return
@@ -147,7 +148,7 @@ The **CanalGetStatus** call returns the status structure with the channel_status
  | ---      | ----------- |
  | Bit 0-7  | TX Error Counter. |
  | Bit 8-15 | RX Error Counter. |
- | Bit 16   | Overflow. Cleard by status read. |
+ | Bit 16   | Overflow. Cleared by status read. |
  | Bit 17   | RX Warning. |
  | Bit 18   | TX Warning. |
  | Bit 19   | TX bus passive. |
@@ -248,7 +249,7 @@ to the file
 /etc/apt/sources.list
 ```
 
-replace **eoan** with the os-release you have installed and **debian** to *debian*, *ubuntu* or *raspian*
+replace **eoan** with the os-release you have installed and **debian** to *debian*, *ubuntu* or *raspbian*
 
 ## Install the driver on Windows
 Install using the binary install file in the release section.
@@ -403,7 +404,7 @@ ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", KERNELS=="1-1.4", SYMLINK+="e
 ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", KERNELS=="1-1.5", SYMLINK+="vscp_serial0"
 ```
 
-The serial adepter has the same vendor id and the same product id so we use the enumeration tree to distinguish between them.
+The serial adapter has the same vendor id and the same product id so we use the enumeration tree to distinguish between them.
 
 
 ---
@@ -417,7 +418,7 @@ Level II drivers is documented [here](https://docs.vscp.org/vscpd/latest/#/level
 
 The VSCP project homepage is here <https://www.vscp.org>.
 
-The [manual](https://docs.vscp.org/vscpd/latest) for vscpd contains full documentation. Other documentation can be found on the  [documentaion portal](https://docs.vscp.org).
+The [manual](https://docs.vscp.org/vscpd/latest) for vscpd contains full documentation. Other documentation can be found on the  [documentation portal](https://docs.vscp.org).
 
 The vscpd source code may be downloaded from <https://github.com/grodansparadis/vscp>. Source code for other system components of VSCP & Friends are here <https://github.com/grodansparadis>
 

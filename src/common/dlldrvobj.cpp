@@ -66,7 +66,10 @@ CDllDrvObj::CDllDrvObj()
 		m_drvObjArray[i] = NULL;
 	}
 
+#ifdef WIN32
+	// The mutex was created initially owned
 	UNLOCK_MUTEX(m_objMutex);
+#endif
 }
 
 CDllDrvObj::~CDllDrvObj()
@@ -78,14 +81,9 @@ CDllDrvObj::~CDllDrvObj()
 
 		if (NULL != m_drvObjArray[i])
 		{
-
-			CCan4VSCPObj *pdrvObj = getDriverObject(i);
-			if (NULL != pdrvObj)
-			{
-				pdrvObj->close();
-				delete m_drvObjArray[i];
-				m_drvObjArray[i] = NULL;
-			}
+			m_drvObjArray[i]->close();
+			delete m_drvObjArray[i];
+			m_drvObjArray[i] = NULL;
 		}
 	}
 
@@ -99,7 +97,7 @@ CDllDrvObj::~CDllDrvObj()
 }
 
 /////////////////////////////////////////////////////////////////////////////
-// The one and only CDllDrvObjgerdllApp object
+// The one and only CDllDrvObj object
 
 // CDllDrvObj theApp;
 

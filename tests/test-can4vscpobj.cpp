@@ -110,6 +110,7 @@ public:
   std::atomic<int> cntClose{ 0 };     // CLOSE commands seen
   std::atomic<int> cntCaps{ 0 };      // Capability requests seen
   std::atomic<int> cntCanal{ 0 };     // CANAL frames seen
+  std::atomic<int> cntConfig{ 0 };    // CONFIGURE frames seen
   std::atomic<int> cntCrcErrors{ 0 }; // Frames with bad CRC
 
 private:
@@ -197,6 +198,7 @@ private:
       }
 
       case 3: { // VSCP_SERIAL_DRIVER_FRAME_TYPE_CONFIGURE
+        cntConfig++;
         // ACK (251): payload = {0 == OK, configcode}
         const uint8_t reply[2] = { 0, payload[0] };
         sendFrame(251, channel, seq, 2, reply, 2);
@@ -307,7 +309,7 @@ private:
   bool m_bPendingDLE = false;
   bool m_bLastWasDLE = false;
 
-  uint8_t m_txseq = 0; // Sequency for frames sent to the driver
+  uint8_t m_txseq = 0; // Sequence for frames sent to the driver
 };
 
 // ---------------------------------------------------------------------------
@@ -328,7 +330,7 @@ testProtocolFraming()
   check(DLE == frame[0] && STX == frame[1], "frame starts with DLE STX");
   check(DLE == frame[len - 2] && ETX == frame[len - 1], "frame ends with DLE ETX");
   check(frame[2] == 2 && frame[3] == 0 && frame[4] == 42,
-        "frame header holds type, channel and sequency");
+        "frame header holds type, channel and sequence");
 
   // CRC check on the destuffed content (type..payload crc)
   check(0 != can4vscp_checkCRC(frame + 2, (uint16_t)(len - 4)),
@@ -388,6 +390,104 @@ testFilterMask()
   // Back to open filter
   obj.setMask(0);
   check(obj.doFilter(&msg), "resetting mask to 0 accepts the id again");
+
+  // Bit 31 of the filtered id is the extended flag
+  obj.setMask(0x80000000);
+  obj.setFilter(0x80000000);
+  msg.flags = CANAL_IDFLAG_EXTENDED;
+  check(obj.doFilter(&msg), "extended-only filter accepts an extended frame");
+  msg.flags = CANAL_IDFLAG_STANDARD;
+  msg.id    = 0x123;
+  check(!obj.doFilter(&msg), "extended-only filter rejects a standard frame");
+
+  // Bit 30 of the filtered id is the RTR flag
+  obj.setMask(0x40000000);
+  obj.setFilter(0);
+  msg.flags = CANAL_IDFLAG_EXTENDED;
+  check(obj.doFilter(&msg), "no-RTR filter accepts a data frame");
+  msg.flags = CANAL_IDFLAG_EXTENDED | CANAL_IDFLAG_RTR;
+  check(!obj.doFilter(&msg), "no-RTR filter rejects an RTR frame");
+}
+
+// Put a destuffed frame (type, channel, seq, size, payload, crc) in the
+// driver receive buffer as if the state machine had just received it
+static void
+loadReceivedFrame(CCan4VSCPObj &obj,
+                  uint8_t frameType,
+                  uint16_t declaredSize,
+                  const uint8_t *pPayload,
+                  uint16_t lenPayload)
+{
+  uint16_t pos = 0;
+  obj.m_bufferMsgRcv[pos++] = frameType;
+  obj.m_bufferMsgRcv[pos++] = 0;
+  obj.m_bufferMsgRcv[pos++] = 0;
+  obj.m_bufferMsgRcv[pos++] = (uint8_t)(declaredSize >> 8);
+  obj.m_bufferMsgRcv[pos++] = (uint8_t)(declaredSize & 0xff);
+  memcpy(obj.m_bufferMsgRcv + pos, pPayload, lenPayload);
+  pos += lenPayload;
+  uint8_t crc = 0;
+  for (uint16_t i = 0; i < pos; i++) {
+    crc8(&crc, obj.m_bufferMsgRcv[i]);
+  }
+  obj.m_bufferMsgRcv[pos++] = crc;
+  obj.m_lengthMsgRcv        = pos;
+}
+
+static void
+testReceiveParsing()
+{
+  section("Receive frame parsing");
+
+  CCan4VSCPObj obj;
+  obj.m_bOpen = true; // Allow readMsg without a device
+  canalMsg rx;
+
+  // Multi frame: two CANAL frames with different ids
+  const uint8_t multi[] = { 0x00, 0x00, 0x01, 0x11, 1, 0xAA,
+                            0x00, 0x00, 0x02, 0x22, 2, 0xBB, 0xCC };
+  loadReceivedFrame(obj, VSCP_SERIAL_DRIVER_FRAME_TYPE_MULTI_FRAME_CANAL,
+                    sizeof(multi), multi, sizeof(multi));
+  obj.receiveCanalPayload(false);
+  check(2 == obj.dataAvailable(), "multi frame gives two messages (got %d)", obj.dataAvailable());
+  memset(&rx, 0, sizeof(rx));
+  obj.readMsg(&rx);
+  check(0x111 == rx.id && 1 == rx.sizeData && 0xAA == rx.data[0], "first multi frame id/data");
+  memset(&rx, 0, sizeof(rx));
+  obj.readMsg(&rx);
+  check(0x222 == rx.id && 2 == rx.sizeData && 0xCC == rx.data[1],
+        "second multi frame has its own id (0x%lX)", rx.id);
+
+  // Timestamped frame: all 32 timestamp bits are kept
+  const uint8_t ts[] = { 0x00, 0x00, 0x03, 0x33, 0xF1, 0x23, 0x45, 0x67, 0 };
+  loadReceivedFrame(obj, VSCP_SERIAL_DRIVER_FRAME_TYPE_CANAL_TIMESTAMP, sizeof(ts), ts, sizeof(ts));
+  obj.receiveCanalPayload(true);
+  memset(&rx, 0, sizeof(rx));
+  check(CANAL_ERROR_SUCCESS == obj.readMsg(&rx), "timestamped frame received");
+  check(0x333 == rx.id && 0xF1234567 == rx.timestamp,
+        "timestamp is 0xF1234567 (got 0x%lX)", rx.timestamp);
+
+  // Declared size larger than what was received: only whole frames
+  canalStatistics stats;
+  obj.getStatistics(&stats);
+  const unsigned long overruns = stats.cntOverruns;
+  const uint8_t shortPayload[] = { 0x00, 0x00, 0x04, 0x44, 1, 0x01, 0x00, 0x00 };
+  loadReceivedFrame(obj, VSCP_SERIAL_DRIVER_FRAME_TYPE_MULTI_FRAME_CANAL,
+                    0xffff, shortPayload, sizeof(shortPayload));
+  obj.receiveCanalPayload(false);
+  check(1 == obj.dataAvailable(), "truncated payload gives only the complete frame (got %d)",
+        obj.dataAvailable());
+  obj.getStatistics(&stats);
+  check(stats.cntOverruns > overruns, "truncated payload is counted as an overrun");
+  obj.readMsg(&rx);
+
+  // dlc above 8 is rejected
+  const uint8_t badDlc[] = { 0x00, 0x00, 0x05, 0x55, 9, 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+  loadReceivedFrame(obj, VSCP_SERIAL_DRIVER_FRAME_TYPE_CANAL, sizeof(badDlc), badDlc, sizeof(badDlc));
+  obj.receiveCanalPayload(false);
+  check(0 == obj.dataAvailable(), "frame with dlc 9 is dropped");
+
+  obj.m_bOpen = false;
 }
 
 static void
@@ -402,6 +502,11 @@ testErrorPaths()
   canalStatistics stats;
 
   check(CANAL_ERROR_PARAMETER == obj.writeMsg(NULL), "writeMsg(NULL) -> PARAMETER");
+  msg.sizeData = 9;
+  check(CANAL_ERROR_PARAMETER == obj.writeMsg(&msg), "writeMsg with 9 data bytes -> PARAMETER");
+  check(CANAL_ERROR_PARAMETER == obj.writeMsgBlocking(&msg, 10),
+        "writeMsgBlocking with 9 data bytes -> PARAMETER");
+  msg.sizeData = 0;
   check(CANAL_ERROR_NOT_OPEN == obj.writeMsg(&msg), "writeMsg on closed -> NOT_OPEN");
   check(CANAL_ERROR_PARAMETER == obj.readMsg(NULL), "readMsg(NULL) -> PARAMETER");
   check(CANAL_ERROR_NOT_OPEN == obj.readMsg(&msg), "readMsg on closed -> NOT_OPEN");
@@ -551,6 +656,18 @@ testLiveDriver()
     check(0 == emulator.cntCrcErrors, "no CRC errors seen by emulator");
   }
 
+  {
+    // Enabling the hardware timestamp must send a CONFIGURE frame
+    CCan4VSCPObj obj;
+    std::string config = std::string(pSlaveName) + ";0";
+    const int cntConfigBefore = emulator.cntConfig;
+    check(CANAL_ERROR_SUCCESS == obj.open(config.c_str(),
+                                          CAN4VSCP_FLAG_ENABLE_STRICT | CAN4VSCP_FLAG_ENABLE_TIMESTAMP),
+          "open with timestamp flag succeeds");
+    check(emulator.cntConfig > cntConfigBefore, "timestamp enable is sent as a CONFIGURE frame");
+    obj.close();
+  }
+
   emulator.stop();
   ::close(fdMaster);
 }
@@ -655,16 +772,14 @@ usage(const char *pName)
   printf("                          bit 4    hardware timestamp\n");
   printf("                          bit 5    hardware handshake\n");
   printf("                          bit 6    enable reopen\n");
-  printf("                          bit 8    strict mode (fail on any error)\n");
-  printf("                          bit 30   UDP debug output\n");
-  printf("                          bit 31   debug logging\n");
+  printf("                          bit 7    strict mode (fail on any error)\n");
   printf("  --count <n>           Stop live stream after n frames (default: endless)\n");
   printf("  -h, --help            Show this help\n\n");
   printf("Examples:\n");
   printf("  %s\n", pName);
   printf("  %s --logic-only\n", pName);
   printf("  %s --device \"/dev/ttyUSB0;0\" --count 100\n", pName);
-  printf("  %s --device \"/dev/ttyUSB0;0\" --flags 80000000\n", pName);
+  printf("  %s --device \"/dev/ttyUSB0;0\" --flags 80\n", pName);
 }
 
 // ---------------------------------------------------------------------------
@@ -717,6 +832,7 @@ main(int argc, char *argv[])
   testProtocolFraming();
   testFilterMask();
   testErrorPaths();
+  testReceiveParsing();
 
   if (!bSkipLive) {
     testLiveDriver();

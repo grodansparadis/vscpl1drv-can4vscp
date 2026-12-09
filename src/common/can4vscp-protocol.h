@@ -125,7 +125,7 @@ extern "C"
             the worst case stuffed frame (2 * (7 + lenPayload) bytes).
         @param frameType Frame type (VSCP_SERIAL_DRIVER_FRAME_TYPE_...).
         @param channel Channel.
-        @param seq Frame sequency number.
+        @param seq Frame sequence number.
         @param declaredSizePayload Payload size written to the frame header.
         @param pPayload Payload bytes. Can be NULL if lenPayload is zero.
         @param lenPayload Number of payload bytes to add.

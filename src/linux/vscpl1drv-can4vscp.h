@@ -37,18 +37,18 @@
 
 #define CANAL_CAN4VSCP_DRIVER_INFO "<?xml version = \"1.0\" encoding = \"UTF-8\" ?>"                                 \
                                    "<!-- Configuration strings are given as a semicolon separated list          -->" \
-                                   "<!-- This list is described with and item tag for each configuration option -->" \
+                                   "<!-- This list is described with an item tag for each configuration option -->" \
                                    "<!-- Items can be of different types, string, number                        -->" \
                                    "<config>"                                                                        \
-                                   "   <description>Description of the driver<description>"                          \
+                                   "   <description>Description of the driver</description>"                          \
                                    "   <level>1|2</level>"                                                           \
                                    "   <blocking>yes|no</blocking>"                                                  \
                                    "   <!-- pos is the position on the configuration line i.e."                      \
                                    "             item0;item1;item2;item3;item4....."                                 \
                                    "   -->"                                                                          \
                                    "   <item pos=\"nn\" type=\"string\"/>"                                           \
-                                   "   <item pos=\"nn\" ttype=\"number\"/>"                                          \
-                                   "   <item pos=\"nn\" ttype=\"choice\">"                                           \
+                                   "   <item pos=\"nn\" type=\"number\"/>"                                          \
+                                   "   <item pos=\"nn\" type=\"choice\">"                                           \
                                    "       <choice>first option</choice>"                                            \
                                    "       <choice>second option</choice>"                                           \
                                    "       <choice>.............</choice>"                                           \

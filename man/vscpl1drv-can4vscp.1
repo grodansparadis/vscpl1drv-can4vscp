@@ -219,9 +219,9 @@ yes
 T}
 .TE
 .PP
-Tests on Windows and Linux has been done on a Windows 10 machine and on
+Tests on Windows and Linux have been done on a Windows 10 machine and on
 a Ubuntu machine with the USB serial adapter that ship with the
-Frankfurt RS\-232 module from Frodans Paradis AB.
+Frankfurt RS\-232 module from Grodans Paradis AB.
 .SS VSCP Daemon configuration
 Typical settings for VSCP daemon config
 .IP
@@ -263,7 +263,7 @@ Bit 3
 T}@T{
 If set the driver will wait for an ACK from the physical device for
 every sent frame.
-This will slow down sending but make transmission it very secure.
+This will slow down sending but make transmission very secure.
 T}
 T{
 Bit 4
@@ -279,11 +279,18 @@ T}
 T{
 Bit 6
 T}@T{
+Enable reopen.
+If the interface has been inactive for two minutes the driver reopens it
+logically (soft open).
+T}
+T{
+Bit 7
+T}@T{
 Enable strict mode.
 Driver will terminate on all errors.
 T}
 T{
-Bit 7\-29
+Bit 8\-29
 T}@T{
 Reserved.
 T}
@@ -356,7 +363,7 @@ T{
 Bit 16
 T}@T{
 Overflow.
-Cleard by status read.
+Cleared by status read.
 T}
 T{
 Bit 17
@@ -477,4 +484,7 @@ Copyright 2000\-2026 Åke Hedman, Grodans Paradis AB \- MIT license.
 .SH AUTHORS
 Åke Hedman, Grodans Paradis AB.
 .SH AUTHORS
-Åke Hedman, Grodans Paradis AB.
+Copyright (C) 2000\-2026 Ake Hedman and contributors, \c
+.UR https://www.vscp.org
+the VSCP project
+.UE \c.

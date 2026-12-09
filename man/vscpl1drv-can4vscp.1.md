@@ -68,7 +68,7 @@ The third parameter is optional and enables UDP debugging. If given, all driver 
  | 38400    | 11   | 0,16%  | yes     | yes   |
  | 57600    | 12   | 0.94%  | yes     | yes   |
 
-Tests on Windows and Linux has been done on a Windows 10 machine and on a Ubuntu machine with the USB serial adapter that ship with the Frankfurt RS-232 module from Frodans Paradis AB.
+Tests on Windows and Linux have been done on a Windows 10 machine and on a Ubuntu machine with the USB serial adapter that ship with the Frankfurt RS-232 module from Grodans Paradis AB.
 
 ## VSCP Daemon configuration
 Typical settings for VSCP daemon config
@@ -89,11 +89,12 @@ Typical settings for VSCP daemon config
  | ----  | ----- |
  | Bit 0,1  | **Open Mode** <br> **0** - normal <br> **1** - Listen mode <br> **2** - Loopback mode <br> **3** - Reserved |
  | Bit 2    | If set the driver will not switch to VSCP mode. That is it must be in VSCP mode. Open will be faster. |
- | Bit 3    | If set the driver will wait for an ACK from the physical device for every sent frame. This will slow down sending but make transmission it very secure. |
+ | Bit 3    | If set the driver will wait for an ACK from the physical device for every sent frame. This will slow down sending but make transmission very secure. |
  | Bit 4    | Enable timestamp. The timestamp will be written by the hardware instead of the driver. |
  | Bit 5    | Enable hardware handshake.  |
- | Bit 6 | Enable strict mode. Driver will terminate on all errors.  |
- | Bit 7-29 | Reserved.  |
+ | Bit 6    | Enable reopen. If the interface has been inactive for two minutes the driver reopens it logically (soft open). |
+ | Bit 7    | Enable strict mode. Driver will terminate on all errors.  |
+ | Bit 8-29 | Reserved.  |
  | Bit 30 | Enable UDP debugging. Debug output is sent as UDP datagrams to 127.0.0.1:9999 or to the target given as *udphost[:udpport]* in the configuration string. |
  | Bit 31 | Enable debug messages to LOG_DEBUG, syslog.  |
 
@@ -127,7 +128,7 @@ The CanalGetStatus call returns the status structure with the channel_status mem
  | ---      | ----------- |
  | Bit 0-7  | TX Error Counter. |
  | Bit 8-15 | RX Error Counter. |
- | Bit 16   | Overflow. Cleard by status read. |
+ | Bit 16   | Overflow. Cleared by status read. |
  | Bit 17   | RX Warning. |
  | Bit 18   | TX Warning. |
  | Bit 19   | TX bus passive. |

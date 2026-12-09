@@ -152,7 +152,7 @@
     <!--
       Holds information about one (at least) or more users
       Use mkpassword to generate a new password
-      Privilege is "admin" or "user" or comma seperated list
+      Privilege is "admin" or "user" or comma separated list
       Same information is used for accessing the daemon
       through the TCP/IP interface as through the web-interface
     -->
