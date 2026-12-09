@@ -55,3 +55,7 @@ vscpl1drv-can4vscp.so.*
 
 # Codacy tooling
 .codacy/
+
+# Python
+__pycache__/
+*.pyc

@@ -1,112 +1,25 @@
-# FILE: commandClose.py
+#!/usr/bin/env python3
 #
-# This file is part of the VSCP (http://www.vscp.org)
+# Check that the adapter answers.
 #
-# The MIT License (MIT)
+# Kept for old command lines. It is the same as:
+#   can4vscp-tool.py -p PORT -b BAUD noop
 #
-# Copyright (C) 2000-2026 Ake Hedman and contributors, [the VSCP project](https://www.vscp.org)
-#
-# Permission is hereby granted, free of charge, to any person obtaining a copy
-# of this software and associated documentation files (the "Software"), to deal
-# in the Software without restriction, including without limitation the rights
-# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-# copies of the Software, and to permit persons to whom the Software is
-# furnished to do so, subject to the following conditions:
-#
-# The above copyright notice and this permission notice shall be included in
-# all copies or substantial portions of the Software.
-#
-# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-# SOFTWARE.
+# Usage: python3 commandNoop.py [port] [baudrate]
 #
 
-# Close the channel for a serial device that use the VSCP serial protocol.
-# Usage: python3 commandClose /dev/ttyUSB1 115200
-# Default port is '/dev/ttyUSB0'
-# Default baudrate is '115200'
-#
-# Close VSCP serial channel
-# -------------------------
-# 0x10  - DLE
-# 0x02  - STX
-# 0xff  - frametype=command   crc
-# 0x00  - channel             crc
-# 0x00  - seq no              crc
-# 0x00  - Size of payload     crc
-# 0x01  - Size o payload      crc
-# 0x04  - Code for 'close'    crc
-# 0xa6  - crc
-# 0x10  - DLE
-# 0x03  - ETX
-
+import importlib.util
+import os
 import sys
-import serial   # https://pythonhosted.org/pyserial/pyserial.html
-import crc8     # https://pypi.org/project/crc8/
 
-can4vscp_port = "/dev/ttyUSB0"
-can4vscp_baudrate = 115200
+_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "can4vscp-tool.py")
+_spec = importlib.util.spec_from_file_location("can4vscp_tool", _path)
+tool = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(tool)
 
-print("Sending 'noop' frame")
-
-if ( len(sys.argv) >= 2 ):
-    can4vscp_port = sys.argv[1]
-    print('Using serial port: ' + can4vscp_port)
-
-if ( len(sys.argv) >= 3 ):
-    can4vscp_baudrate = int(sys.argv[2])
-    print('Using baudrate: %d' % can4vscp_baudrate)
-
-# configure the serial connections (the parameters differs on the device you are connecting to)
-ser = serial.Serial(
-	port = can4vscp_port,
-	baudrate = can4vscp_baudrate,
-	parity = serial.PARITY_NONE,
-	stopbits = serial.STOPBITS_ONE,
-	bytesize = serial.EIGHTBITS
-)
-
-crc_hash = crc8.crc8()
-crc_hash.update(b'\xff\x00\x00\x00\x01\x00')
-print('CRC: ' + crc_hash.hexdigest())
-
-#ser.open()
-ser.isOpen()
-
-# Send the can4vscp close frame
-ser.write(b'\x10\x02\xff\x00\x00\x00\x01\x00')
-ser.write(crc_hash.digest())
-ser.write(b'\x10\x03')
-
-
-bDle = False
-bStx = False
-
-while 1:
-	while ser.inWaiting() > 0:
-		b = ser.read(1)
-		print(hex(b[0]) + ' ', end='', flush=True)
-
-		if bDle :
-			if (b[0] == 2) :   # stx
-				print(' <', end='', flush=False)
-				bDle = False
-			elif (b[0] == 3) : # dle
-				print('>')
-				bDle = False
-			else:
-				bDle = False
-		elif b[0] == 0x10 :
-			bDle = True
-		else:
-			bDle = False
-
-
-
-ser.close()
-
-print('OK')
+args = []
+if len(sys.argv) >= 2:
+    args += ["-p", sys.argv[1]]
+if len(sys.argv) >= 3:
+    args += ["-b", sys.argv[2]]
+sys.exit(tool.main(args + ['noop']))

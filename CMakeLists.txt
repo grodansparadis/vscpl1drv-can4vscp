@@ -174,6 +174,13 @@ if(UNIX AND BUILD_DRIVER_TESTS)
     target_link_libraries(test-can4vscpobj PRIVATE ${SPDLOG_TARGET} m pthread dl)
 
     add_test(NAME can4vscpobj COMMAND test-can4vscpobj)
+
+    # The Python helper tool, tested against an emulated adapter on a pty
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME can4vscp-tool
+                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test-can4vscp-tool.py)
+    endif()
 endif()
 
 set(CPACK_PACKAGE_NAME "vscpl1drv-can4vscp")
