@@ -9,7 +9,7 @@
 import importlib.util
 import os
 import pty
-import subprocess
+import subprocess  # nosec B404 - runs the tool under test
 import sys
 import threading
 import time
@@ -78,7 +78,9 @@ class Emulator(threading.Thread):
 
 
 def run(args, timeout=10):
-    p = subprocess.run([sys.executable, TOOL] + args, capture_output=True, text=True, timeout=timeout)
+    # The tool under test with fixed test arguments, no shell
+    cmd = [sys.executable, TOOL] + args
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)  # nosec B603 # nosemgrep
     return p.returncode, p.stdout + p.stderr
 
 

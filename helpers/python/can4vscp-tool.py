@@ -191,7 +191,6 @@ class Port:
         self._open_termios(name, baudrate)
 
     def _open_termios(self, name, baudrate):
-        import termios
         try:
             self.fd = os.open(name, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
         except OSError as e:
