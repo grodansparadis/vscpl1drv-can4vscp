@@ -176,9 +176,11 @@ def main():
     code, out = monitor_with(emu, base, [tool.build_frame(tool.FT_CANAL, 7, bytes([0, 0, 0, 0x55, 1, 0x42])),
                                          tool.build_frame(11, 8, bytes([0, 0, 1, 0, 0, 0, 0, 99, 0]))], 1.5)
     acks = [b for b, ok in emu.received[before:] if b[0] == tool.FT_ACK]
-    check(code == 0 and "id=0x00000055 dlc=1 data=42" in out and "ts=99us" in out and "2 frame(s)" in out,
+    check(code == 0 and "id=0x00000055 dlc=1 data=42" in out and "ts=99us" in out and "2 CAN frame(s) in 2 serial frame(s)" in out,
           "monitor decodes CAN frames with and without timestamp")
-    check(sorted(b[2] for b in acks) == [7, 8], "monitor ACKs each received CAN frame")
+    check(acks == [], "monitor does not ACK CAN frames (the firmware answers that with ERROR)")
+    check(tool.describe(bytes([253, 0, 9, 0, 1, 2]), True).endswith("adapter reports: unknown operation"),
+          "ERROR frame decoded")
     emu.stop = True
 
     emu, name, slave = with_adapter(frankfurt_caps=True)

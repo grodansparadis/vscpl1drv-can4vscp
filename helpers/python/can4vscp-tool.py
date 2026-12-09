@@ -60,7 +60,8 @@ FRAME_NAMES = {
     251: "ACK", 252: "NACK", 253: "ERROR", 254: "COMMAND_REPLY", 255: "COMMAND",
 }
 FT_NOOP, FT_CANAL, FT_CONFIGURE, FT_CAPS_REQUEST, FT_CAPS_RESPONSE = 0, 2, 3, 8, 9
-FT_ACK, FT_NACK, FT_COMMAND_REPLY, FT_COMMAND = 251, 252, 254, 255
+FT_ACK, FT_NACK, FT_ERROR, FT_COMMAND_REPLY, FT_COMMAND = 251, 252, 253, 254, 255
+ERROR_NAMES = {1: "checksum error", 2: "unknown operation"}
 CANAL_TYPES = {2: False, 6: False, 11: True, 12: True}  # type -> timestamped
 
 COMMANDS = {"noop": 0, "open": 1, "listen": 2, "loopback": 3, "close": 4}
@@ -133,6 +134,8 @@ def describe(body, crc_ok):
         head += " ch=%d" % chan
     if not crc_ok:
         return head + " CRC ERROR " + payload.hex(" ")
+    if ftype == FT_ERROR and len(payload) >= 1:
+        return head + " adapter reports: %s" % ERROR_NAMES.get(payload[0], "error code %d" % payload[0])
     if ftype in CANAL_TYPES:
         return head + " " + "; ".join(canal_frames(payload, CANAL_TYPES[ftype]))
     if ftype == FT_CAPS_RESPONSE and len(payload) >= 4:
@@ -407,18 +410,19 @@ def cmd_ports(args):
 
 def cmd_monitor(ad, args):
     print("Showing frames from %s, Ctrl+C to stop." % ad.port.name)
-    count = 0
+    count = can_count = 0
     try:
         for body, ok in ad.frames(args.duration if args.duration else 1e9):
             stamp = time.strftime("%H:%M:%S")
             print("%s %s" % (stamp, describe(body, ok)))
             count += 1
-            # The adapter waits for an ACK on CAN frames, like the driver sends
-            if ok and body[0] in CANAL_TYPES and not args.no_ack:
-                ad.port.write(build_frame(FT_ACK, body[2]))
+            if ok and body[0] in CANAL_TYPES:
+                can_count += len(canal_frames(body[5:5 + ((body[3] << 8) | body[4])], CANAL_TYPES[body[0]]))
+            # CAN frames from the adapter are not ACKed: the driver does not
+            # do it, and the firmware answers an ACK with ERROR 2
     except KeyboardInterrupt:
         print()
-    print("%d frame(s)" % count)
+    print("%d CAN frame(s) in %d serial frame(s)" % (can_count, count))
     return 0
 
 
@@ -453,7 +457,6 @@ def main(argv=None):
     p.add_argument("data", type=parse_byte, nargs="*", help="up to 8 data bytes, e.g. 1 0x22")
     p = sub.add_parser("monitor", help="show received frames")
     p.add_argument("-d", "--duration", type=float, default=0, help="stop after this many seconds")
-    p.add_argument("--no-ack", action="store_true", help="do not ACK received CAN frames")
     p = sub.add_parser("timestamp", help="turn adapter time stamps on or off")
     p.add_argument("state", choices=["on", "off"])
     p = sub.add_parser("baud", help="switch the link speed (the adapter forgets it on restart)")
