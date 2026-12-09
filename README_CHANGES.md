@@ -7,6 +7,12 @@ tagged, rename **Unreleased** to the version and date, and start a new
 
 ## Unreleased
 
+- Switch the serial link to the configured baud rate: the adapter is told to switch, the host port follows after the ACK, and the link is checked. A driver restart finds an adapter that is still at the configured rate, and soft reopen recovers an adapter that was restarted
+- Set any serial speed on Linux (termios2) and macOS, also the non standard rates
+- Fix reopen (flag bit 6) on an idle interface: the transmit thread skipped the inactivity check whenever its queue was empty
+- Restore UDP debug output (flag bit 30 or udphost in the configuration string): one `level: message` datagram per log line, host names and IPv6 supported
+- Debug logging with flag bit 31, and syslog output at the level given in the configuration string; the host program's loggers and syslog identity are left untouched
+- Document the default baud rate code (0 = 115200) correctly
 - Build against vscp master 6161b4765 (Comm::isOpen() fix)
 - Build against the latest vscp master (d75d4f5c6)
 - Fix the CI checksum step: readable SHA256SUMS files, bash 3.2 on macOS, and jobs that run in a subfolder

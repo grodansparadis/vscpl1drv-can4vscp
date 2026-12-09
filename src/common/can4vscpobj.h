@@ -73,6 +73,9 @@ typedef sem_t vscp_sem_t;
 #include <dllist.h>
 
 #include "can4vscp-protocol.h"
+#include "can4vscp-log.h"
+
+#include <memory>
 
 // define to create a file c:/tmp/can4vscp.txt with input and
 // stat machine data for debugging
@@ -85,9 +88,9 @@ typedef sem_t vscp_sem_t;
 #define CAN4VSCP_FLAG_ENABLE_HARDWARE_HANDSHAKE    0x00000020
 #define CAN4VSCP_FLAG_ENABLE_REOPEN                0x00000040
 #define CAN4VSCP_FLAG_ENABLE_STRICT                0x00000080
+#define CAN4VSCP_FLAG_ENABLE_UDP_DEBUG             0x40000000
+#define CAN4VSCP_FLAG_ENABLE_DEBUG                 0x80000000
 
-// Default target port for UDP debug output
-#define CAN4VSCP_UDP_DEBUG_DEFAULT_PORT 9999
 // Mutexes
 #define CANAL_DLL_CAN4VSCPDRV_OBJ_MUTEX      TEXT("___CANAL__DLL_CAN4VSCPDRV_OBJ_MUTEX____")
 #define CANAL_DLL_CAN4VSCPDRV_RECEIVE_MUTEX  TEXT("___CANAL__DLL_CAN4VSCPDRV_RECEIVE_MUTEX____")
@@ -296,6 +299,36 @@ public:
       @return CANAL return code. CANAL_ERROR_SUCCESS on success.
   */
   int OpenSerialInterface(void);
+
+  /*!
+      Set the speed of the host side serial port.
+
+      @param code Baud rate code (SET_BAUDRATE_...).
+      @return true on success.
+  */
+  bool setHostBaudrate(uint8_t code);
+
+  /*!
+      Check that a CAN4VSCP adapter answers at the current host speed.
+
+      @param tries Number of NOOP commands to try.
+      @return true if the adapter answered.
+  */
+  bool probeAdapter(int tries);
+
+  /*!
+      Switch the serial link to the configured baud rate (m_nBaud).
+
+      The adapter always starts at 115200 baud and does not save the
+      rate. It acknowledges the baud rate configuration at the old rate
+      and then switches, so the host port is switched after the ACK and
+      the link is checked with a NOOP at the new rate.
+
+      Must be called with the host port at the adapter's current rate.
+
+      @return true if both sides now run at m_nBaud.
+  */
+  bool switchLinkBaudrate(void);
 
   /*!
       Get Interface statistics
@@ -748,9 +781,15 @@ public:
 #endif
 
   /*!
-      Configured baudrate
+      Configured baudrate code (SET_BAUDRATE_...) for the serial link
   */
   uint8_t m_nBaud;
+
+  /*!
+      Logger for this driver instance. Replaced in open() according to
+      the configuration; only used by the worker threads after that.
+   */
+  std::shared_ptr<spdlog::logger> m_log;
 
   /*!
       State for incoming frames

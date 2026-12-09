@@ -148,6 +148,15 @@ extern "C"
     */
     int can4vscp_checkCRC(const uint8_t *pbuf, uint16_t len);
 
+    /*!
+        Get the serial baud rate for a CAN4VSCP baud rate code
+        (SET_BAUDRATE_...).
+
+        @param code Baud rate code.
+        @return Baud rate in bits per second, or 0 for an invalid code.
+    */
+    uint32_t can4vscp_baudrateFromCode(uint8_t code);
+
 #ifdef __cplusplus
 }
 #endif

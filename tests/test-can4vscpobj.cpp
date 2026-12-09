@@ -33,10 +33,17 @@
 #include <stdlib.h>
 #include <unistd.h>
 
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+
 #include <canal.h>
 #include <crc8.h>
 
+#include "can4vscp-log.h"
 #include "can4vscp-protocol.h"
+#include "can4vscp-serial-speed.h"
 #include "can4vscpobj.h"
 
 // ---------------------------------------------------------------------------
@@ -78,7 +85,10 @@ section(const char *name)
 // checks CRC and answers like a real CAN4VSCP adapter:
 //   - COMMAND (255)      -> COMMAND_REPLY (254), payload {0, cmdcode}
 //   - CAPS_REQUEST (8)   -> CAPS_RESPONSE (9), 4 byte capabilities
-//   - CONFIGURE (3)      -> ACK (251), payload {0, configcode}
+//   - CONFIGURE (3)      -> ACK (251), payload {0, configcode}. A baud
+//                           rate configuration also switches the
+//                           emulated adapter to the new rate, like the
+//                           real firmware does after the ACK.
 //   - CANAL (2)          -> ACK (251) + frame looped back as a received
 //                           CANAL frame so that readMsg() gets it
 // ---------------------------------------------------------------------------
@@ -96,6 +106,11 @@ public:
     m_thread = std::thread(&AdapterEmulator::run, this);
   }
 
+  // Emulate a power cycle: the adapter starts at 115200 baud again
+  void resetAdapter() { m_adapterBaud = 115200; }
+
+  uint32_t adapterBaud() const { return m_adapterBaud; }
+
   void stop()
   {
     m_bRun = false;
@@ -111,6 +126,9 @@ public:
   std::atomic<int> cntCaps{ 0 };      // Capability requests seen
   std::atomic<int> cntCanal{ 0 };     // CANAL frames seen
   std::atomic<int> cntConfig{ 0 };    // CONFIGURE frames seen
+  std::atomic<int> cntBaudConfig{ 0 }; // Baud rate CONFIGURE frames seen
+  std::atomic<int> lastBaudCode{ -1 }; // Code in the last baud rate CONFIGURE
+  std::atomic<int> lastConfigSize{ -1 }; // Declared payload size of last CONFIGURE
   std::atomic<int> cntCrcErrors{ 0 }; // Frames with bad CRC
 
 private:
@@ -199,9 +217,19 @@ private:
 
       case 3: { // VSCP_SERIAL_DRIVER_FRAME_TYPE_CONFIGURE
         cntConfig++;
+        lastConfigSize = sizePayload;
         // ACK (251): payload = {0 == OK, configcode}
         const uint8_t reply[2] = { 0, payload[0] };
         sendFrame(251, channel, seq, 2, reply, 2);
+        // Like the firmware: switch rate after the ACK has been sent
+        if ((VSCP_DRIVER_CONFIG_BAUDRATE == payload[0]) && (2 == sizePayload)) {
+          cntBaudConfig++;
+          lastBaudCode = payload[1];
+          const uint32_t baud = can4vscp_baudrateFromCode(payload[1]);
+          if (baud) {
+            m_adapterBaud = baud;
+          }
+        }
         break;
       }
 
@@ -293,6 +321,18 @@ private:
         continue;
       }
 
+#ifdef __linux__
+      // Bytes sent at another rate than the adapter runs at are garbage
+      // to the adapter: drop them and lose any partial frame
+      uint32_t hostBaud = 0;
+      if (can4vscp_getSerialSpeed(m_fd, &hostBaud) && (hostBaud != m_adapterBaud)) {
+        m_bInFrame    = false;
+        m_bPendingDLE = false;
+        m_bLastWasDLE = false;
+        continue;
+      }
+#endif
+
       for (ssize_t i = 0; i < n; i++) {
         feed(buf[i]);
       }
@@ -310,6 +350,8 @@ private:
   bool m_bLastWasDLE = false;
 
   uint8_t m_txseq = 0; // Sequence for frames sent to the driver
+
+  std::atomic<uint32_t> m_adapterBaud{ 115200 }; // Rate the emulated adapter runs at
 };
 
 // ---------------------------------------------------------------------------
@@ -528,6 +570,104 @@ testErrorPaths()
 // Part 2: End-to-end test against the pty adapter emulator
 // ---------------------------------------------------------------------------
 
+// Send one frame and wait for it to be looped back by the emulator
+static bool
+loopbackWorks(CCan4VSCPObj &obj, unsigned long id)
+{
+  canalMsg tx;
+  memset(&tx, 0, sizeof(tx));
+  tx.id       = id;
+  tx.flags    = CANAL_IDFLAG_EXTENDED;
+  tx.sizeData = 2;
+  tx.data[0]  = 0xA5;
+  tx.data[1]  = 0x5A;
+  if (CANAL_ERROR_SUCCESS != obj.writeMsg(&tx)) {
+    return false;
+  }
+
+  canalMsg rx;
+  memset(&rx, 0, sizeof(rx));
+  if (CANAL_ERROR_SUCCESS != obj.readMsgBlocking(&rx, 3000)) {
+    return false;
+  }
+  return (id == (rx.id & 0x1fffffff)) && (2 == rx.sizeData) && (0xA5 == rx.data[0]);
+}
+
+// Open a UDP socket on 127.0.0.1. Port 0 picks a free port.
+// Returns the socket or -1, and the bound port in *pPort.
+static int
+openUdpListener(uint16_t port, uint16_t *pPort)
+{
+  const int sock = socket(AF_INET, SOCK_DGRAM, 0);
+  if (sock < 0) {
+    return -1;
+  }
+
+  struct sockaddr_in addr;
+  memset(&addr, 0, sizeof(addr));
+  addr.sin_family      = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  addr.sin_port        = htons(port);
+  if (0 != bind(sock, (struct sockaddr *) &addr, sizeof(addr))) {
+    ::close(sock);
+    return -1;
+  }
+
+  socklen_t len = sizeof(addr);
+  getsockname(sock, (struct sockaddr *) &addr, &len);
+  *pPort = ntohs(addr.sin_port);
+
+  struct timeval tv = { 0, 200000 };
+  setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+  return sock;
+}
+
+// Open a UDP socket on ::1 with a free port. Returns the socket or -1.
+static int
+openUdp6Listener(uint16_t *pPort)
+{
+  const int sock = socket(AF_INET6, SOCK_DGRAM, 0);
+  if (sock < 0) {
+    return -1;
+  }
+
+  struct sockaddr_in6 addr;
+  memset(&addr, 0, sizeof(addr));
+  addr.sin6_family = AF_INET6;
+  addr.sin6_addr   = in6addr_loopback;
+  addr.sin6_port   = 0;
+  if (0 != bind(sock, (struct sockaddr *) &addr, sizeof(addr))) {
+    ::close(sock);
+    return -1;
+  }
+
+  socklen_t len = sizeof(addr);
+  getsockname(sock, (struct sockaddr *) &addr, &len);
+  *pPort = ntohs(addr.sin6_port);
+
+  struct timeval tv = { 0, 200000 };
+  setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+  return sock;
+}
+
+// Read datagrams until one starts with prefix or timeoutMs passes
+static bool
+waitForDatagram(int sock, const std::string &prefix, std::string *pLine, int timeoutMs)
+{
+  for (int waited = 0; waited < timeoutMs; waited += 200) {
+    char buf[1024];
+    const ssize_t n = recv(sock, buf, sizeof(buf), 0);
+    if (n > 0) {
+      const std::string line(buf, (size_t) n);
+      if (0 == line.compare(0, prefix.size(), prefix)) {
+        *pLine = line;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 static void
 testLiveDriver()
 {
@@ -668,8 +808,166 @@ testLiveDriver()
     obj.close();
   }
 
+#ifdef __linux__
+  {
+    // Baud rate switch: the adapter starts at 115200, is told to switch
+    // to 460800 (code 4) and the driver follows after the ACK
+    const int cntBaudBefore = emulator.cntBaudConfig;
+    std::string config = std::string(pSlaveName) + ";4";
+
+    CCan4VSCPObj obj;
+    check(CANAL_ERROR_SUCCESS == obj.open(config.c_str(), CAN4VSCP_FLAG_ENABLE_STRICT),
+          "open with baud rate code 4 succeeds");
+    check(emulator.cntBaudConfig == cntBaudBefore + 1, "baud rate CONFIGURE frame sent once");
+    check(4 == emulator.lastBaudCode, "baud rate CONFIGURE carries code 4");
+    check(2 == emulator.lastConfigSize, "CONFIGURE declares payload size 2 (code + value)");
+    check(460800 == emulator.adapterBaud(), "emulated adapter runs at 460800");
+
+    uint32_t hostBaud = 0;
+    check(can4vscp_getSerialSpeed(obj.m_com.getFD(), &hostBaud) && (460800 == hostBaud),
+          "host serial port runs at 460800 (got %u)", hostBaud);
+    check(loopbackWorks(obj, 0x4600), "frames flow at 460800");
+    obj.close();
+  }
+
+  {
+    // Reopen without an adapter reset: the adapter is still at 460800
+    const int cntBaudBefore = emulator.cntBaudConfig;
+    std::string config = std::string(pSlaveName) + ";4";
+
+    CCan4VSCPObj obj;
+    check(CANAL_ERROR_SUCCESS == obj.open(config.c_str(), CAN4VSCP_FLAG_ENABLE_STRICT),
+          "reopen finds adapter already at the configured rate");
+    check(emulator.cntBaudConfig == cntBaudBefore, "no baud rate CONFIGURE needed on reopen");
+    check(loopbackWorks(obj, 0x4601), "frames flow after reopen");
+
+    // Adapter power cycle: back at 115200. softOpen must recover.
+    emulator.resetAdapter();
+    check(CANAL_ERROR_SUCCESS == obj.softOpen(), "softOpen recovers after adapter reset");
+    check(460800 == emulator.adapterBaud(), "adapter switched to 460800 again");
+    check(loopbackWorks(obj, 0x4602), "frames flow after softOpen");
+    obj.close();
+  }
+
+  {
+    // Idle reopen (flag bit 6): after an adapter reset with nothing to
+    // transmit, the transmit thread's inactivity check must bring the
+    // link back up on its own
+    emulator.resetAdapter();
+    std::string config = std::string(pSlaveName) + ";4";
+
+    CCan4VSCPObj obj;
+    check(CANAL_ERROR_SUCCESS ==
+            obj.open(config.c_str(), CAN4VSCP_FLAG_ENABLE_STRICT | CAN4VSCP_FLAG_ENABLE_REOPEN),
+          "open with reopen flag succeeds");
+    check(loopbackWorks(obj, 0x4610), "frames flow before the adapter reset");
+
+    const int cntBaudBefore = emulator.cntBaudConfig;
+    emulator.resetAdapter();
+
+    // Pretend the interface has been quiet for longer than the timeout
+    // (same clock as the driver: milliseconds, wrapping at 32 bits)
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    const uint32_t nowMs = (uint32_t) (1000 * tv.tv_sec + tv.tv_usec / 1000);
+    obj.m_activity       = nowMs - (SOFT_OPEN_TIMEOUT + 1000);
+
+    int waitloops = 0;
+    while ((emulator.cntBaudConfig == cntBaudBefore) && (waitloops++ < 500)) {
+      usleep(10000);
+    }
+    check(emulator.cntBaudConfig > cntBaudBefore, "idle driver switched the reset adapter again");
+    check(loopbackWorks(obj, 0x4611), "frames flow after idle reopen");
+    obj.close();
+  }
+
+  // Leave the adapter as a fresh one for the tests below
+  emulator.resetAdapter();
+#endif
+
+  {
+    // UDP debug output to the target given in the configuration string
+    uint16_t port = 0;
+    const int sock = openUdpListener(0, &port);
+    check(sock >= 0, "UDP listener created");
+    if (sock >= 0) {
+      std::string config = std::string(pSlaveName) + ";0;127.0.0.1:" + std::to_string(port);
+      CCan4VSCPObj obj;
+      check(CANAL_ERROR_SUCCESS == obj.open(config.c_str(), CAN4VSCP_FLAG_ENABLE_STRICT),
+            "open with UDP debug target succeeds");
+      std::string line;
+      check(waitForDatagram(sock, "debug: [vscpl1drv-can4vscp]", &line, 2000),
+            "debug line received over UDP");
+      check(!line.empty() && ('\n' != line.back()), "UDP datagram is one line without newline");
+      obj.close();
+      ::close(sock);
+    }
+  }
+
+  {
+    // UDP debug output to an IPv6 target given as [address]:port
+    uint16_t port = 0;
+    const int sock = openUdp6Listener(&port);
+    if (sock < 0) {
+      printf("  [SKIP] no IPv6 loopback, IPv6 UDP target not tested\n");
+    }
+    else {
+      std::string config = std::string(pSlaveName) + ";0;[::1]:" + std::to_string(port);
+      CCan4VSCPObj obj;
+      check(CANAL_ERROR_SUCCESS == obj.open(config.c_str(), CAN4VSCP_FLAG_ENABLE_STRICT),
+            "open with IPv6 UDP debug target succeeds");
+      std::string line;
+      check(waitForDatagram(sock, "debug: [vscpl1drv-can4vscp]", &line, 2000),
+            "debug line received over UDP on IPv6");
+      obj.close();
+      ::close(sock);
+    }
+  }
+
+  {
+    // Flag bit 30 sends to the default target 127.0.0.1:9999
+    uint16_t port = 0;
+    const int sock = openUdpListener(CAN4VSCP_UDP_DEBUG_DEFAULT_PORT, &port);
+    if (sock < 0) {
+      printf("  [SKIP] port %d busy, default UDP target not tested\n", CAN4VSCP_UDP_DEBUG_DEFAULT_PORT);
+    }
+    else {
+      std::string config = std::string(pSlaveName) + ";0";
+      CCan4VSCPObj obj;
+      check(CANAL_ERROR_SUCCESS ==
+              obj.open(config.c_str(), CAN4VSCP_FLAG_ENABLE_STRICT | CAN4VSCP_FLAG_ENABLE_UDP_DEBUG),
+            "open with UDP debug flag succeeds");
+      std::string line;
+      check(waitForDatagram(sock, "debug: [vscpl1drv-can4vscp]", &line, 2000),
+            "flag bit 30 sends debug lines to 127.0.0.1:9999");
+      obj.close();
+      ::close(sock);
+    }
+  }
+
   emulator.stop();
   ::close(fdMaster);
+}
+
+static void
+testLogAndBaudHelpers()
+{
+  section("Log level and baud rate helpers");
+
+  check(spdlog::level::debug == can4vscp_parseLogLevel("DEBUG", spdlog::level::info),
+        "log level names are case insensitive");
+  check(spdlog::level::warn == can4vscp_parseLogLevel("warning", spdlog::level::info),
+        "\"warning\" is warn");
+  check(spdlog::level::off == can4vscp_parseLogLevel("off", spdlog::level::info), "\"off\" is off");
+  check(spdlog::level::info == can4vscp_parseLogLevel("", spdlog::level::info),
+        "empty level gives the default");
+  check(spdlog::level::err == can4vscp_parseLogLevel("nonsense", spdlog::level::err),
+        "unknown level gives the default");
+
+  check(115200 == can4vscp_baudrateFromCode(SET_BAUDRATE_115200), "code 0 is 115200 baud");
+  check(625000 == can4vscp_baudrateFromCode(SET_BAUDRATE_625000), "code 6 is 625000 baud");
+  check(57600 == can4vscp_baudrateFromCode(SET_BAUDRATE_57600), "code 12 is 57600 baud");
+  check(0 == can4vscp_baudrateFromCode(SET_BAUDRATE_MAX), "code 13 is invalid");
 }
 
 // ---------------------------------------------------------------------------
@@ -773,6 +1071,8 @@ usage(const char *pName)
   printf("                          bit 5    hardware handshake\n");
   printf("                          bit 6    enable reopen\n");
   printf("                          bit 7    strict mode (fail on any error)\n");
+  printf("                          bit 30   UDP debug output (default 127.0.0.1:9999)\n");
+  printf("                          bit 31   debug logging\n");
   printf("  --count <n>           Stop live stream after n frames (default: endless)\n");
   printf("  -h, --help            Show this help\n\n");
   printf("Examples:\n");
@@ -833,6 +1133,7 @@ main(int argc, char *argv[])
   testFilterMask();
   testErrorPaths();
   testReceiveParsing();
+  testLogAndBaudHelpers();
 
   if (!bSkipLive) {
     testLiveDriver();
