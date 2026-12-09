@@ -59,7 +59,7 @@ FRAME_NAMES = {
     13: "MULTI_FRAME_VSCP_TIMESTAMP", 249: "SENT_ACK", 250: "SENT_NACK",
     251: "ACK", 252: "NACK", 253: "ERROR", 254: "COMMAND_REPLY", 255: "COMMAND",
 }
-FT_CANAL, FT_CONFIGURE, FT_CAPS_REQUEST, FT_CAPS_RESPONSE = 2, 3, 8, 9
+FT_NOOP, FT_CANAL, FT_CONFIGURE, FT_CAPS_REQUEST, FT_CAPS_RESPONSE = 0, 2, 3, 8, 9
 FT_ACK, FT_NACK, FT_COMMAND_REPLY, FT_COMMAND = 251, 252, 254, 255
 CANAL_TYPES = {2: False, 6: False, 11: True, 12: True}  # type -> timestamped
 
@@ -191,11 +191,28 @@ class Port:
         self._open_termios(name, baudrate)
 
     def _open_termios(self, name, baudrate):
+        import termios
         try:
             self.fd = os.open(name, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
         except OSError as e:
             raise PortError(port_hint(name, e))
-        self.set_baudrate(baudrate)
+        try:
+            self.set_baudrate(baudrate)
+        except (termios.error, OSError) as e:
+            os.close(self.fd)
+            self.fd = None
+            raise PortError("%s is not a serial port (%s)" % (name, e))
+        except PortError:
+            os.close(self.fd)
+            self.fd = None
+            raise
+
+    def supports(self, baudrate):
+        """True if this port can be set to baudrate."""
+        if self.ser is not None:
+            return True
+        import termios
+        return hasattr(termios, "B%d" % baudrate)
 
     def set_baudrate(self, baudrate):
         if self.ser is not None:
@@ -234,9 +251,14 @@ class Port:
         if not ready:
             return b""
         try:
-            return os.read(self.fd, 512)
+            data = os.read(self.fd, 512)
         except BlockingIOError:
             return b""
+        except OSError as e:
+            raise PortError("%s: %s (device unplugged?)" % (self.name, e))
+        if not data:
+            raise PortError("%s was closed (device unplugged?)" % self.name)
+        return data
 
     def close(self):
         if self.ser is not None:
@@ -280,8 +302,12 @@ class Adapter:
             data = self.port.read(min(left, 0.1))
             if data and self.verbose:
                 print("<- " + data.hex(" "))
-            for frame in self.parser.feed(data):
-                yield frame
+            for body, ok in self.parser.feed(data):
+                # The adapter checks the link with NOOP frames; answer
+                # them like the driver does
+                if ok and body[0] == FT_NOOP:
+                    self.port.write(build_frame(FT_ACK, body[2]))
+                yield body, ok
 
     def request(self, ftype, payload, reply_types, timeout, declared=None):
         """Send a frame and return the reply body with the same sequence number."""
@@ -465,6 +491,11 @@ def main(argv=None):
             return run_config(ad, CONFIG_MODE, args.value, args.timeout, "mode %d" % args.value)
         if args.cmd == "baud":
             rate = BAUD_CODES[args.rate]
+            # Check first: once the adapter has switched, the port must follow
+            if not port.supports(rate):
+                print("error: this computer cannot set %d baud without pyserial: pip install pyserial" % rate,
+                      file=sys.stderr)
+                return 2
             status = run_config(ad, CONFIG_BAUDRATE, args.rate, args.timeout, "switch to %d baud" % rate)
             if status != 0:
                 return status

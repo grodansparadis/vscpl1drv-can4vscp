@@ -134,10 +134,27 @@ def main():
     code, out = run(base + ["timestamp", "on"])
     cfg = [b for b, ok in emu.received if b[0] == tool.FT_CONFIGURE]
     check(code == 0 and cfg[-1][5:] == bytes([2, 1]), "timestamp on sends CONFIGURE 2,1")
-    code, out = run(base + ["baud", "460800"])
+    # 19200 has a termios constant on Linux and macOS
+    code, out = run(base + ["baud", "19200"])
     cfg = [b for b, ok in emu.received if b[0] == tool.FT_CONFIGURE]
-    check(code == 0 and cfg[-1][3:5] == b"\x00\x02" and cfg[-1][5:] == bytes([3, 4])
-          and "now runs at 460800" in out, "baud switch: CONFIGURE size 2, code 4, link checked")
+    check(code == 0 and cfg[-1][3:5] == b"\x00\x02" and cfg[-1][5:] == bytes([3, 10])
+          and "now runs at 19200" in out, "baud switch: CONFIGURE size 2, code 10, link checked")
+    try:
+        import serial  # noqa: F401
+        have_pyserial = True
+    except ImportError:
+        have_pyserial = False
+    if not have_pyserial:
+        before = len(emu.received)
+        code, out = run(base + ["baud", "625000"])
+        check(code == 2 and "pyserial" in out and len(emu.received) == before,
+              "unsupported rate refused before the adapter is told to switch")
+
+    before = len(emu.received)
+    emu.outgoing.append(tool.build_frame(tool.FT_NOOP, 42))
+    code, out = run(base + ["monitor", "-d", "0.5"])
+    check(any(b[0] == tool.FT_ACK and b[2] == 42 for b, ok in emu.received[before:]),
+          "NOOP from the adapter is ACKed")
 
     emu.outgoing.append(tool.build_frame(tool.FT_CANAL, 7, bytes([0, 0, 0, 0x55, 1, 0x42])))
     emu.outgoing.append(tool.build_frame(11, 8, bytes([0, 0, 1, 0, 0, 0, 0, 99, 0])))
@@ -153,6 +170,26 @@ def main():
     code, out = run(["-p", name, "-t", "2", "send", "0x1"])
     check(code == 1 and "NACK" in out, "NACK on send: exit 1")
     emu.stop = True
+
+    if not have_pyserial:
+        code, out = run(["-p", "/dev/null", "noop"])
+        check(code == 2 and "not a serial port" in out and "Traceback" not in out,
+              "non serial path: exit 2 without a traceback")
+
+        # The device goes away while monitoring
+        master, slave = pty.openpty()
+        p = subprocess.Popen([sys.executable, TOOL, "-p", os.ttyname(slave), "monitor"],  # nosec B603 # nosemgrep
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        time.sleep(0.5)
+        os.close(master)
+        os.close(slave)
+        try:
+            out, _ = p.communicate(timeout=5)
+            code = p.returncode
+        except subprocess.TimeoutExpired:
+            p.kill()
+            out, code = "", None
+        check(code == 2 and "unplugged" in out, "unplugged device ends monitor with exit 2")
 
     master, slave = pty.openpty()
     t0 = time.monotonic()
