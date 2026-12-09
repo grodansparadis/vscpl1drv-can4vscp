@@ -393,6 +393,27 @@ Each datagram is a single log line on the form `level: message`, e.g.
 debug: [vscpl1drv-can4vscp] Open of port [/dev/ttyUSB0] successful
 ```
 
+#### Talk to the adapter directly
+
+`helpers/python/can4vscp-tool.py` talks to the adapter without the driver, which helps to tell an adapter or cable problem from a driver problem. Stop any program that uses the driver first, because only one program can use the serial port.
+
+On Linux and macOS it needs only Python 3. On Windows, or for the non standard baud rates, install pyserial (`pip install pyserial`).
+
+```bash
+python3 helpers/python/can4vscp-tool.py ports                      # list serial ports
+python3 helpers/python/can4vscp-tool.py -p /dev/ttyUSB0 noop        # is the adapter there?
+python3 helpers/python/can4vscp-tool.py -p /dev/ttyUSB0 caps        # its capabilities
+python3 helpers/python/can4vscp-tool.py -p /dev/ttyUSB0 open        # start CAN traffic (--listen, --loopback)
+python3 helpers/python/can4vscp-tool.py -p /dev/ttyUSB0 monitor     # show CAN frames until Ctrl+C
+python3 helpers/python/can4vscp-tool.py -p /dev/ttyUSB0 send 0x123 1 2 3
+python3 helpers/python/can4vscp-tool.py -p /dev/ttyUSB0 close
+python3 helpers/python/can4vscp-tool.py -p /dev/ttyUSB0 baud 460800 # then use -b 460800
+```
+
+Set `CAN4VSCP_PORT` to skip `-p`, and add `-v` to see the raw bytes. `--help` lists every command. The tool exits with 0 when the adapter answered OK, 1 when it did not answer or refused, and 2 for a usage or port error, so it can be used in scripts.
+
+The older `commandNoop.py`, `commandClose.py`, `commandSetVerboseMode.py` and `receive.py` scripts still work with the same arguments (`port baudrate`); they now run the tool.
+
 ### Access rights
 
 The VSCP daemon, VSCP Works or other software that use this driver need to have read/write privileges to any serial ports or similar. For a serial port the easiest way is to issue

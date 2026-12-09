@@ -7,6 +7,10 @@ tagged, rename **Unreleased** to the version and date, and start a new
 
 ## Unreleased
 
+- New helper tool `helpers/python/can4vscp-tool.py` with `--help`: noop, caps, open/listen/loopback, close, send, monitor (decoded CAN frames), timestamp, baud switching and port listing. It stops after a timeout and returns an exit status, and needs no extra packages on Linux and macOS
+- The old helper scripts run the new tool with their old arguments instead of looping forever; removed their compiled `.pyc` files from git
+- Test for the helper tool against an emulated adapter (`ctest`)
+
 ## v26.12.11 - 2026-12-09
 
 - Switch the serial link to the configured baud rate: the adapter is told to switch, the host port follows after the ACK, and the link is checked. A driver restart finds an adapter that is still at the configured rate, and soft reopen recovers an adapter that was restarted
