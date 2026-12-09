@@ -235,7 +235,8 @@ typedef struct {
   uint8_t op;           // Operation == frametype
   uint8_t seq;          // Sequence number
   uint8_t channel;      // Channel
-  uint16_t sizePayload; // Size of payload
+  uint16_t sizePayload; // Size of payload as given in the frame header
+  uint16_t lenPayload;  // Number of payload bytes actually received and stored
   uint8_t payload[512]; // Message payload
 } cmdResponseMsg;
 

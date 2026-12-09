@@ -131,6 +131,9 @@ public:
   std::atomic<int> lastConfigSize{ -1 }; // Declared payload size of last CONFIGURE
   std::atomic<int> cntCrcErrors{ 0 }; // Frames with bad CRC
 
+  // Behaviour switches
+  std::atomic<bool> capsTruncated{ false }; // Send a truncated CAPS_RESPONSE
+
 private:
   void writeAll(const uint8_t *pbuf, size_t len)
   {
@@ -209,9 +212,16 @@ private:
 
       case 8: { // VSCP_SERIAL_DRIVER_FRAME_TYPE_CAPS_REQUEST
         cntCaps++;
-        // CAPS_RESPONSE (9): maxVscpFrames=2, maxCanalFrames=10
+        // CAPS_RESPONSE (9): maxVscpFrames=2, maxCanalFrames=10.
+        // capsTruncated sends a reply that declares two bytes but holds
+        // one, with a valid CRC.
         const uint8_t caps[4] = { 0, 2, 0, 10 };
-        sendFrame(9, channel, seq, 4, caps, 4);
+        if (capsTruncated) {
+          sendFrame(9, channel, seq, 2, caps, 1);
+        }
+        else {
+          sendFrame(9, channel, seq, 4, caps, 4);
+        }
         break;
       }
 
@@ -950,6 +960,43 @@ testLiveDriver()
 }
 
 static void
+testTruncatedCaps()
+{
+  section("Truncated capabilities reply on emulated adapter (pty)");
+
+  const int fdMaster = posix_openpt(O_RDWR | O_NOCTTY);
+  if ((fdMaster < 0) || (0 != grantpt(fdMaster)) || (0 != unlockpt(fdMaster))) {
+    check(false, "unable to create pty pair");
+    return;
+  }
+
+  const char *pSlaveName = ptsname(fdMaster);
+  if (NULL == pSlaveName) {
+    check(false, "unable to get pty slave name");
+    ::close(fdMaster);
+    return;
+  }
+
+  AdapterEmulator emulator(fdMaster);
+  emulator.capsTruncated = true;
+  emulator.start();
+
+  {
+    CCan4VSCPObj obj;
+    std::string config = std::string(pSlaveName) + ";0";
+
+    check(CANAL_ERROR_SUCCESS == obj.open(config.c_str(), 0), "open succeeds without a usable capabilities reply");
+    check(emulator.cntCaps > 0, "emulator received capabilities request");
+    check(1 == obj.m_caps.maxVscpFrames, "truncated reply ignored: maxVscpFrames keeps default 1");
+    check(1 == obj.m_caps.maxCanalFrames, "truncated reply ignored: maxCanalFrames keeps default 1");
+    obj.close();
+  }
+
+  emulator.stop();
+  ::close(fdMaster);
+}
+
+static void
 testLogAndBaudHelpers()
 {
   section("Log level and baud rate helpers");
@@ -1137,6 +1184,7 @@ main(int argc, char *argv[])
 
   if (!bSkipLive) {
     testLiveDriver();
+    testTruncatedCaps();
   }
 
   printf("\n----------------------------------------\n");

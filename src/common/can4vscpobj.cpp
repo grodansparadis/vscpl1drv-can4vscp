@@ -1576,7 +1576,7 @@ CCan4VSCPObj::getDeviceCapabilities(void)
       frame.type       = msgResponse.op;
       frame.seq        = msgResponse.seq;
       frame.payload    = msgResponse.payload;
-      frame.lenPayload = msgResponse.sizePayload;
+      frame.lenPayload = msgResponse.lenPayload; // Only bytes that were received
 
       vscp_can4vscp_caps_t caps;
       if ((saveseq == msgResponse.seq) && (VSCP_CAN4VSCP_OK == vscp_can4vscp_parse_caps(&frame, &caps))) {
@@ -1687,7 +1687,7 @@ CCan4VSCPObj::wait4CommandResponse(cmdResponseMsg *pMsg, uint8_t cmdcode, uint8_
     }
     UNLOCK_MUTEX(m_responseMutex);
 
-    if (bResponse && (2 == pMsg->sizePayload) && (saveseq == pMsg->seq) &&
+    if (bResponse && (2 == pMsg->lenPayload) && (saveseq == pMsg->seq) &&
         (VSCP_SERIAL_DRIVER_FRAME_TYPE_COMMAND_REPLY == pMsg->op) && (0 == pMsg->payload[0]) &&
         (cmdcode == pMsg->payload[1])) {
       return true;
@@ -1775,12 +1775,12 @@ CCan4VSCPObj::wait4ConfigResponse(cmdResponseMsg *pMsg, uint8_t codeConfig, uint
 
     if (bResponse) {
 
-      if ((2 == pMsg->sizePayload) && (saveseq == pMsg->seq) && (VSCP_SERIAL_DRIVER_FRAME_TYPE_ACK == pMsg->op) &&
+      if ((2 == pMsg->lenPayload) && (saveseq == pMsg->seq) && (VSCP_SERIAL_DRIVER_FRAME_TYPE_ACK == pMsg->op) &&
           (0 == pMsg->payload[0]) && (codeConfig == pMsg->payload[1])) {
         return true;
       }
 
-      if ((2 == pMsg->sizePayload) && (saveseq == pMsg->seq) && (VSCP_SERIAL_DRIVER_FRAME_TYPE_NACK == pMsg->op) &&
+      if ((2 == pMsg->lenPayload) && (saveseq == pMsg->seq) && (VSCP_SERIAL_DRIVER_FRAME_TYPE_NACK == pMsg->op) &&
           (0 == pMsg->payload[0]) && (codeConfig == pMsg->payload[1])) {
         return false;
       }
@@ -1925,9 +1925,13 @@ CCan4VSCPObj::addToResponseQueue(void)
       if (lenCopy > (int) sizeof(pMsg->payload)) {
         lenCopy = sizeof(pMsg->payload);
       }
+      if (lenCopy < 0) {
+        lenCopy = 0;
+      }
       if (lenCopy > 0) {
         memcpy(pMsg->payload, m_bufferMsgRcv + VSCP_SERIAL_DRIVER_POS_FRAME_PAYLOAD, lenCopy);
       }
+      pMsg->lenPayload = (uint16_t) lenCopy;
 
       pNode->pObject = pMsg;
       LOCK_MUTEX(m_responseMutex);
