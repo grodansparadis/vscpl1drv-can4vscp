@@ -7,18 +7,32 @@ tagged, rename **Unreleased** to the version and date, and start a new
 
 ## Unreleased
 
+## v26.12.11 - 2026-12-09
+
 - Switch the serial link to the configured baud rate: the adapter is told to switch, the host port follows after the ACK, and the link is checked. A driver restart finds an adapter that is still at the configured rate, and soft reopen recovers an adapter that was restarted
 - Set any serial speed on Linux (termios2) and macOS, also the non standard rates
 - Fix reopen (flag bit 6) on an idle interface: the transmit thread skipped the inactivity check whenever its queue was empty
 - Restore UDP debug output (flag bit 30 or udphost in the configuration string): one `level: message` datagram per log line, host names and IPv6 supported
 - Debug logging with flag bit 31, and syslog output at the level given in the configuration string; the host program's loggers and syslog identity are left untouched
 - Document the default baud rate code (0 = 115200) correctly
+- Fix the Linux driver never opening its serial port (a closed port has fd -1, not 0)
+- Use the device name / COM port from the configuration string instead of always /dev/ttyUSB0 / COM1
+- Send baud rate and other configuration as CONFIGURE frames and wait for the configure ACK/NACK
+- Fix the receive filter flag tests, multi frame receive (own id per frame, full 32 bit timestamps, bounded parsing) and the soft reopen time units
+- Reject messages with more than 8 data bytes; fail open() cleanly if a worker thread cannot be created
+- CANAL entry points return CANAL_ERROR_PARAMETER for an invalid handle; Linux CanalGetDriverInfo returns the driver info
+- Flags documentation: bit 6 is reopen, bit 7 is strict mode
+- Spelling fixes in code comments, log messages, README and man page
+- CI: GitHub Actions moved off the deprecated Node 20 runtime
 - Build against vscp master 6161b4765 (Comm::isOpen() fix)
 - Build against the latest vscp master (d75d4f5c6)
 - Fix the CI checksum step: readable SHA256SUMS files, bash 3.2 on macOS, and jobs that run in a subfolder
 - Replace the third-party/vscp and third-party/spdlog git submodules with CMake FetchContent (same pinned commits)
 - Add scripts/download-artifacts.sh to download and verify the newest CI build artifacts
 - CI writes a SHA256SUMS-<artifact> checksum file into every uploaded build artifact
+
+## v26.09.85 - 2026-09-22
+
 - Fixed workflow (534c116)
 - Testing (d0b2146)
 - Added git install ti minimized image (f4fe26b)
