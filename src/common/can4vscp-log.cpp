@@ -34,6 +34,7 @@
 #include <ws2tcpip.h>
 #else
 #include <netdb.h>
+#include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <syslog.h>
@@ -92,15 +93,25 @@ public:
     }
 
     for (struct addrinfo *p = pres; NULL != p; p = p->ai_next) {
-      // The address must fit in m_addr
-      if ((NULL == p->ai_addr) || (p->ai_addrlen > sizeof(m_addr))) {
+      // Copy the address with its own type (IPv4 or IPv6 only)
+      if (NULL == p->ai_addr) {
         continue;
       }
+      if ((AF_INET == p->ai_family) && (p->ai_addrlen >= (socklen_t) sizeof(struct sockaddr_in))) {
+        *reinterpret_cast<struct sockaddr_in *>(&m_addr) = *reinterpret_cast<const struct sockaddr_in *>(p->ai_addr);
+        m_addrlen = (socklen_t) sizeof(struct sockaddr_in);
+      }
+      else if ((AF_INET6 == p->ai_family) && (p->ai_addrlen >= (socklen_t) sizeof(struct sockaddr_in6))) {
+        *reinterpret_cast<struct sockaddr_in6 *>(&m_addr) =
+          *reinterpret_cast<const struct sockaddr_in6 *>(p->ai_addr);
+        m_addrlen = (socklen_t) sizeof(struct sockaddr_in6);
+      }
+      else {
+        continue;
+      }
+
       m_sock = ::socket(p->ai_family, p->ai_socktype, p->ai_protocol);
       if (isSocketValid()) {
-        const size_t lenAddr = (size_t) p->ai_addrlen;
-        memcpy(&m_addr, p->ai_addr, (lenAddr < sizeof(m_addr)) ? lenAddr : sizeof(m_addr));
-        m_addrlen = (socklen_t) lenAddr;
         break;
       }
     }

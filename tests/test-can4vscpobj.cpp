@@ -621,6 +621,34 @@ openUdpListener(uint16_t port, uint16_t *pPort)
   return sock;
 }
 
+// Open a UDP socket on ::1 with a free port. Returns the socket or -1.
+static int
+openUdp6Listener(uint16_t *pPort)
+{
+  const int sock = socket(AF_INET6, SOCK_DGRAM, 0);
+  if (sock < 0) {
+    return -1;
+  }
+
+  struct sockaddr_in6 addr;
+  memset(&addr, 0, sizeof(addr));
+  addr.sin6_family = AF_INET6;
+  addr.sin6_addr   = in6addr_loopback;
+  addr.sin6_port   = 0;
+  if (0 != bind(sock, (struct sockaddr *) &addr, sizeof(addr))) {
+    ::close(sock);
+    return -1;
+  }
+
+  socklen_t len = sizeof(addr);
+  getsockname(sock, (struct sockaddr *) &addr, &len);
+  *pPort = ntohs(addr.sin6_port);
+
+  struct timeval tv = { 0, 200000 };
+  setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+  return sock;
+}
+
 // Read datagrams until one starts with prefix or timeoutMs passes
 static bool
 waitForDatagram(int sock, const std::string &prefix, std::string *pLine, int timeoutMs)
@@ -838,6 +866,26 @@ testLiveDriver()
       check(waitForDatagram(sock, "debug: [vscpl1drv-can4vscp]", &line, 2000),
             "debug line received over UDP");
       check(!line.empty() && ('\n' != line.back()), "UDP datagram is one line without newline");
+      obj.close();
+      ::close(sock);
+    }
+  }
+
+  {
+    // UDP debug output to an IPv6 target given as [address]:port
+    uint16_t port = 0;
+    const int sock = openUdp6Listener(&port);
+    if (sock < 0) {
+      printf("  [SKIP] no IPv6 loopback, IPv6 UDP target not tested\n");
+    }
+    else {
+      std::string config = std::string(pSlaveName) + ";0;[::1]:" + std::to_string(port);
+      CCan4VSCPObj obj;
+      check(CANAL_ERROR_SUCCESS == obj.open(config.c_str(), CAN4VSCP_FLAG_ENABLE_STRICT),
+            "open with IPv6 UDP debug target succeeds");
+      std::string line;
+      check(waitForDatagram(sock, "debug: [vscpl1drv-can4vscp]", &line, 2000),
+            "debug line received over UDP on IPv6");
       obj.close();
       ::close(sock);
     }

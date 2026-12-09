@@ -607,7 +607,7 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
     else if (1 == std::count(target.begin(), target.end(), ':')) {
       const size_t colon = target.find(':');
       port               = target.substr(colon + 1);
-      target             = target.substr(0, colon);
+      target.resize(colon);
     }
     if (!port.empty()) {
       // Only a plain number in the range 1-65535 is accepted
