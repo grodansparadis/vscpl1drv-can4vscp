@@ -84,6 +84,17 @@ def run(args, timeout=10):
     return p.returncode, p.stdout + p.stderr
 
 
+def monitor_with(emu, base, frames, duration):
+    """Run monitor and let the emulator send frames only once the port is
+    open (pyserial empties the input buffer when it opens the port)."""
+    cmd = [sys.executable, "-u", TOOL] + base + ["monitor", "-d", str(duration)]
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)  # nosec B603 # nosemgrep
+    first = p.stdout.readline()  # "Showing frames from ..." comes after the port is open
+    emu.outgoing.extend(frames)
+    rest, _ = p.communicate(timeout=duration + 10)
+    return p.returncode, first + rest
+
+
 def with_adapter(canal_ack=True):
     master, slave = pty.openpty()
     emu = Emulator(master, canal_ack)
@@ -151,15 +162,13 @@ def main():
               "unsupported rate refused before the adapter is told to switch")
 
     before = len(emu.received)
-    emu.outgoing.append(tool.build_frame(tool.FT_NOOP, 42))
-    code, out = run(base + ["monitor", "-d", "0.5"])
+    code, out = monitor_with(emu, base, [tool.build_frame(tool.FT_NOOP, 42)], 1)
     check(any(b[0] == tool.FT_ACK and b[2] == 42 for b, ok in emu.received[before:]),
           "NOOP from the adapter is ACKed")
 
-    emu.outgoing.append(tool.build_frame(tool.FT_CANAL, 7, bytes([0, 0, 0, 0x55, 1, 0x42])))
-    emu.outgoing.append(tool.build_frame(11, 8, bytes([0, 0, 1, 0, 0, 0, 0, 99, 0])))
     before = len(emu.received)
-    code, out = run(base + ["monitor", "-d", "1.5"])
+    code, out = monitor_with(emu, base, [tool.build_frame(tool.FT_CANAL, 7, bytes([0, 0, 0, 0x55, 1, 0x42])),
+                                         tool.build_frame(11, 8, bytes([0, 0, 1, 0, 0, 0, 0, 99, 0]))], 1.5)
     acks = [b for b, ok in emu.received[before:] if b[0] == tool.FT_ACK]
     check(code == 0 and "id=0x00000055 dlc=1 data=42" in out and "ts=99us" in out and "2 frame(s)" in out,
           "monitor decodes CAN frames with and without timestamp")

@@ -374,7 +374,7 @@ def parse_id(text):
     return value
 
 
-def cmd_ports(_args):
+def cmd_ports(args):
     try:
         from serial.tools import list_ports
     except ImportError:
@@ -387,10 +387,16 @@ def cmd_ports(_args):
             print("No USB serial ports found.")
         return 0
     ports = list(list_ports.comports())
-    for p in ports:
+    if not args.all:
+        # Built in serial ports without a device behind them say "n/a"
+        hidden = [p for p in ports if p.description in ("n/a", "", None)]
+        ports = [p for p in ports if p not in hidden]
+    for p in sorted(ports, key=lambda p: p.device):
         print("%-20s %s" % (p.device, p.description))
     if not ports:
         print("No serial ports found.")
+    if not args.all and hidden:
+        print("(%d port(s) without a description hidden, --all shows them)" % len(hidden))
     return 0
 
 
@@ -428,7 +434,8 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", metavar="command")
     sub.required = True
 
-    sub.add_parser("ports", help="list serial ports")
+    p = sub.add_parser("ports", help="list serial ports")
+    p.add_argument("--all", action="store_true", help="also ports without a description")
     sub.add_parser("noop", help="check that the adapter answers")
     sub.add_parser("caps", help="show the adapter's capabilities")
     p = sub.add_parser("open", help="start CAN traffic")
