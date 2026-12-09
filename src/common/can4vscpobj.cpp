@@ -22,6 +22,8 @@
 
 
 #include "can4vscpobj.h"
+#include "can4vscp-log.h"
+#include "can4vscp-serial-speed.h"
 #include "dlldrvobj.h"
 #include <cstdarg>
 #include <crc8.h>
@@ -46,6 +48,7 @@
 
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -83,67 +86,6 @@ nextConfigToken(char **ppCursor)
   }
   return pToken;
 }
-
-///////////////////////////////////////////////////////////////////////////////
-// syslogPriority
-//
-
-#ifndef WIN32
-// Minimum level for the syslog channel. spdlog::level::off disables it.
-spdlog::level::level_enum gSyslogLevel = spdlog::level::info;
-
-int
-syslogPriority(spdlog::level::level_enum level)
-{
-  switch (level) {
-    case spdlog::level::trace:
-    case spdlog::level::debug:
-      return LOG_DEBUG;
-    case spdlog::level::warn:
-      return LOG_WARNING;
-    case spdlog::level::err:
-      return LOG_ERR;
-    case spdlog::level::critical:
-      return LOG_CRIT;
-    case spdlog::level::info:
-    default:
-      return LOG_INFO;
-  }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-// parseLogLevel
-//
-// Parse a log level name, default "info" when absent or unknown
-//
-
-spdlog::level::level_enum
-parseLogLevel(const char *pLevel)
-{
-  if ((NULL == pLevel) || !*pLevel) {
-    return spdlog::level::info;
-  }
-  if (0 == strcasecmp(pLevel, "trace")) {
-    return spdlog::level::trace;
-  }
-  if (0 == strcasecmp(pLevel, "debug")) {
-    return spdlog::level::debug;
-  }
-  if ((0 == strcasecmp(pLevel, "warn")) || (0 == strcasecmp(pLevel, "warning"))) {
-    return spdlog::level::warn;
-  }
-  if ((0 == strcasecmp(pLevel, "err")) || (0 == strcasecmp(pLevel, "error"))) {
-    return spdlog::level::err;
-  }
-  if (0 == strcasecmp(pLevel, "critical")) {
-    return spdlog::level::critical;
-  }
-  if (0 == strcasecmp(pLevel, "off")) {
-    return spdlog::level::off;
-  }
-  return spdlog::level::info;
-}
-#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 // semaphoreTimedWait
@@ -334,6 +276,9 @@ CCan4VSCPObj::CCan4VSCPObj()
 
   m_activity = getClockMilliSeconds();
 
+  // Default logging until open() sets it up from the configuration
+  m_log = can4vscp_createLogger(can4vscp_log_config());
+
 #ifdef WIN32
 
   strcpy(m_deviceName, "COM1"); // Set default device name
@@ -481,7 +426,9 @@ CCan4VSCPObj::cleanup()
 //
 // baudrate
 // ========
-// Default is 115200.
+// Code for the serial link baud rate (SET_BAUDRATE_...). Default is
+// 0 = 115200. The adapter always starts at 115200; for another code
+// the link is switched after open, see switchLinkBaudrate().
 //
 // udphost[:udpport]
 // =================
@@ -533,6 +480,17 @@ CCan4VSCPObj::cleanup()
 //  0  - Try to continue even if errors occur.
 //  1  - Strict mode. Give up on all errors.
 //
+// bit 30
+// ======
+//  0  - No UDP debug output (unless udphost is given)
+//  1  - Send debug output as UDP datagrams (default target 127.0.0.1:9999,
+//       override with udphost[:udpport] in the configuration string)
+//
+// bit 31
+// ======
+//  0  - Standard log output and syslog at info / loglevel
+//  1  - Debug logging to standard log output and syslog
+//
 
 int
 CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
@@ -540,7 +498,7 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
   int rv;
   char szDrvParams[PATH_MAX] = { 0 }; // Driver config string
   char *p                    = NULL;
-  spdlog::debug("[vscpl1drv-can4vscp] Opening CAN4VSCP driver with config: {}", pConfig ? pConfig : "NULL");
+  m_log->debug("[vscpl1drv-can4vscp] Opening CAN4VSCP driver with config: {}", pConfig ? pConfig : "NULL");
 
   cmdResponseMsg Msg;
   m_nBaud    = SET_BAUDRATE_115200;
@@ -549,7 +507,7 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
   // Enable strict mode if asked to
   m_bStrict = (0 != (flags & CAN4VSCP_FLAG_ENABLE_STRICT));
   if (m_bStrict) {
-    spdlog::debug("[vscpl1drv-can4vscp] Strict mode enabled.");
+    m_log->debug("[vscpl1drv-can4vscp] Strict mode enabled.");
   }
 
   m_RxMsgState    = INCOMING_STATE_NONE;
@@ -559,21 +517,21 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
 #ifdef WIN32
   if (NULL != pConfig) {
     strncpy(szDrvParams, pConfig, sizeof(szDrvParams) - 1);
-    spdlog::debug("[vscpl1drv-can4vscp] Using driver config string: {}", szDrvParams);
+    m_log->debug("[vscpl1drv-can4vscp] Using driver config string: {}", szDrvParams);
   }
   else {
     strncpy(szDrvParams, "COM1;0", sizeof(szDrvParams) - 1); // Use default port
-    spdlog::debug("[vscpl1drv-can4vscp] Using default driver config string: {}", szDrvParams);
+    m_log->debug("[vscpl1drv-can4vscp] Using default driver config string: {}", szDrvParams);
   }
   strupr(szDrvParams);
 #else
   if (NULL != pConfig) {
     strncpy(szDrvParams, pConfig, sizeof(szDrvParams) - 1);
-    spdlog::debug("[vscpl1drv-can4vscp] Using driver config string: {}", szDrvParams);
+    m_log->debug("[vscpl1drv-can4vscp] Using driver config string: {}", szDrvParams);
   }
   else {
     strncpy(szDrvParams, "/dev/ttyUSB0;0", sizeof(szDrvParams) - 1); // Use default port
-    spdlog::debug("[vscpl1drv-can4vscp] Using default driver config string: {}", szDrvParams);
+    m_log->debug("[vscpl1drv-can4vscp] Using default driver config string: {}", szDrvParams);
   }
 #endif
 
@@ -589,7 +547,7 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
 
   // if open we have nothing to do
   if (m_bRun) {
-    spdlog::debug("[vscpl1drv-can4vscp] Driver already running, open operation skipped.");
+    m_log->debug("[vscpl1drv-can4vscp] Driver already running, open operation skipped.");
     return CANAL_ERROR_SUCCESS;
   }
 
@@ -606,10 +564,10 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
 #ifdef WIN32
     if (NULL != (p = strstr(p, "COM"))) {
       m_nComPort = atoi(p + 3);
-      spdlog::debug("[vscpl1drv-can4vscp] Using COM port: {}", m_nComPort);
+      m_log->debug("[vscpl1drv-can4vscp] Using COM port: {}", m_nComPort);
     }
 #else
-    spdlog::debug("[vscpl1drv-can4vscp] Using device name: {}", m_deviceName);
+    m_log->debug("[vscpl1drv-can4vscp] Using device name: {}", m_deviceName);
 #endif
   }
 
@@ -621,39 +579,69 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
       m_nBaud = SET_BAUDRATE_115200;
     }
   }
-  spdlog::debug("[vscpl1drv-can4vscp] Using baud rate: {}", m_nBaud);
 
-  // Optional UDP debug target "udphost[:udpport]"
-  char udpHost[256]      = { 0 };
-  unsigned short udpPort = CAN4VSCP_UDP_DEBUG_DEFAULT_PORT;
-  p                      = nextConfigToken(&pCursor);
+  // Logging setup: standard output and syslog at "info" unless debug
+  // logging (bit 31) is asked for
+  can4vscp_log_config logConfig;
+  if (m_initFlag & CAN4VSCP_FLAG_ENABLE_DEBUG) {
+    logConfig.stdLevel = spdlog::level::debug;
+  }
+
+  // Optional UDP debug target "udphost[:udpport]". An IPv6 address
+  // with a port is given as "[address]:port".
+  p = nextConfigToken(&pCursor);
   if ((NULL != p) && *p) {
-    strncpy(udpHost, p, sizeof(udpHost) - 1);
-    char *pColon = strrchr(udpHost, ':');
-    if (NULL != pColon) {
-      *pColon           = 0;
-      const int portval = atoi(pColon + 1);
-      if ((portval > 0) && (portval < 65536)) {
-        udpPort = (unsigned short) portval;
+    std::string target(p);
+    std::string port;
+    if ('[' == target[0]) {
+      const size_t end = target.find(']');
+      if (std::string::npos != end) {
+        if ((end + 1 < target.size()) && (':' == target[end + 1])) {
+          port = target.substr(end + 2);
+        }
+        target = target.substr(1, end - 1);
       }
     }
+    else if (1 == std::count(target.begin(), target.end(), ':')) {
+      const size_t colon = target.find(':');
+      port               = target.substr(colon + 1);
+      target             = target.substr(0, colon);
+    }
+    if (!port.empty()) {
+      const int portval = atoi(port.c_str());
+      if ((portval > 0) && (portval < 65536)) {
+        logConfig.udpPort = (uint16_t) portval;
+      }
+    }
+    if (!target.empty()) {
+      logConfig.udpHost = target;
+    }
+    logConfig.bUdp = true;
   }
-  else {
-    spdlog::debug("[vscpl1drv-can4vscp] No UDP debug target specified, using defaults.");
-    strncpy(udpHost, "127.0.0.1", sizeof(udpHost) - 1);
+
+  // UDP debug output to the default (or given) target
+  if (m_initFlag & CAN4VSCP_FLAG_ENABLE_UDP_DEBUG) {
+    logConfig.bUdp = true;
   }
-  spdlog::debug("[vscpl1drv-can4vscp] Using UDP debug target: {}:{}", udpHost, udpPort);
 
   // Optional syslog level (Linux only), default "info"
-  p = nextConfigToken(&pCursor);
-#ifndef WIN32
-  gSyslogLevel = parseLogLevel(p);
-#endif
+  p                     = nextConfigToken(&pCursor);
+  logConfig.syslogLevel = can4vscp_parseLogLevel(p, spdlog::level::info);
+  if ((m_initFlag & CAN4VSCP_FLAG_ENABLE_DEBUG) && (logConfig.syslogLevel > spdlog::level::debug)) {
+    logConfig.syslogLevel = spdlog::level::debug;
+  }
 
-  spdlog::debug("[vscpl1drv-can4vscp] About to open serial interface.");
+  // The worker threads are not running yet, so the logger can be replaced
+  m_log = can4vscp_createLogger(logConfig);
+  if (logConfig.bUdp) {
+    m_log->debug("[vscpl1drv-can4vscp] UDP debug output to {}:{}", logConfig.udpHost, logConfig.udpPort);
+  }
+  m_log->debug("[vscpl1drv-can4vscp] Using baud rate code: {} ({} baud)", m_nBaud, can4vscp_baudrateFromCode(m_nBaud));
+
+  m_log->debug("[vscpl1drv-can4vscp] About to open serial interface.");
 
   if (VSCP_ERROR_SUCCESS != (rv = OpenSerialInterface())) {
-    spdlog::error("[vscpl1drv-can4vscp] Failed to open serial interface.");
+    m_log->error("[vscpl1drv-can4vscp] Failed to open serial interface.");
     return rv;
   }
 
@@ -680,7 +668,7 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
     rw = m_com.writebuf((unsigned char *) "SET MODE VSCP\r\n",
                         15); // we set CAN4VSCP mode twice
 #else
-    spdlog::debug("[vscpl1drv-can4vscp] Setting CAN4VSCP mode on serial interface.");
+    m_log->debug("[vscpl1drv-can4vscp] Setting CAN4VSCP mode on serial interface.");
     m_com.comm_puts((char *) "\r", 1, true);
     m_com.comm_puts((char *) "\r\n", 2, true);
     m_com.comm_puts((char *) "set mode vscp\r\n", 15,
@@ -697,11 +685,11 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
           str += c;
         }
         else if ((cnt < 0) && (EAGAIN != errno)) {
-          spdlog::error("Read char error [{}]", c);
+          m_log->error("Read char error [{}]", c);
         }
       }
 
-      spdlog::debug("[vscpl1drv-can4vscp] SET MODE VSCP response [{}]", str.c_str());
+      m_log->debug("[vscpl1drv-can4vscp] SET MODE VSCP response [{}]", str.c_str());
     }
 
 #endif
@@ -722,7 +710,7 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
       (m_hThreadTransmit = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE) workThreadTransmit, this, 0, &threadId))) {
     // Failure
     close();
-    spdlog::error("[vscpl1drv-can4vscp] Failed to create CAN4VSCP write thread.");
+    m_log->error("[vscpl1drv-can4vscp] Failed to create CAN4VSCP write thread.");
     return CANAL_ERROR_INIT_FAIL;
   }
 
@@ -731,7 +719,7 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
       (m_hThreadReceive = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE) workThreadReceive, this, 0, &threadId))) {
     // Failure
     close();
-    spdlog::error("[vscpl1drv-can4vscp] Failed to create CAN4VSCP read thread.");
+    m_log->error("[vscpl1drv-can4vscp] Failed to create CAN4VSCP read thread.");
     return CANAL_ERROR_INIT_FAIL;
   }
 
@@ -742,17 +730,17 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
 
   // Create the transmit thread.
   if (pthread_create(&m_threadIdTransmit, &thread_attr, workThreadTransmit, this)) {
-    spdlog::error("[vscpl1drv-can4vscp] Unable to create can4vscpdrv write thread.");
+    m_log->error("[vscpl1drv-can4vscp] Unable to create can4vscpdrv write thread.");
     pthread_attr_destroy(&thread_attr);
     m_bRun = false;
     m_com.close();
     return CANAL_ERROR_INIT_FAIL;
   }
-  spdlog::debug("[vscpl1drv-can4vscp] CAN4VSCP write thread created successfully.");
+  m_log->debug("[vscpl1drv-can4vscp] CAN4VSCP write thread created successfully.");
 
   // Create the receive thread.
   if (pthread_create(&m_threadIdReceive, &thread_attr, workThreadReceive, this)) {
-    spdlog::error("[vscpl1drv-can4vscp] Unable to create can4vscpdrv receive thread.");
+    m_log->error("[vscpl1drv-can4vscp] Unable to create can4vscpdrv receive thread.");
     pthread_attr_destroy(&thread_attr);
     m_bRun = false;
     semaphorePost(&m_transmitDataGetSem);
@@ -761,7 +749,7 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
     m_com.close();
     return CANAL_ERROR_INIT_FAIL;
   }
-  spdlog::debug("[vscpl1drv-can4vscp] CAN4VSCP receive thread created successfully.");
+  m_log->debug("[vscpl1drv-can4vscp] CAN4VSCP receive thread created successfully.");
 
   pthread_attr_destroy(&thread_attr);
 
@@ -770,118 +758,116 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
 
 #endif
 
-  for (int i = 0; i < 3; i++) {
+  // The adapter starts at 115200 baud
+  m_log->debug("[vscpl1drv-can4vscp] Sending NOOP command to check for CAN4VSCP device.");
+  bFound = probeAdapter(3);
 
-    // saveseq = m_sequencyno;    // Save the sequence ordinal
-    spdlog::debug("[vscpl1drv-can4vscp] Sending NOOP command to check for CAN4VSCP device.");
-    if (sendCommandWait(VSCP_CAN4VSCP_DRIVER_COMMAND_NOOP, NULL, 0, &Msg, 500)) {
-
-      bFound = true;
-      spdlog::debug("[vscpl1drv-can4vscp] CAN4VSCP device found.");
-      break;
+  // An adapter that was not reset since the driver last switched it
+  // still runs at the configured baud rate
+  bool bAtConfiguredBaudrate = false;
+  if (!bFound && (SET_BAUDRATE_115200 != m_nBaud) && setHostBaudrate(m_nBaud)) {
+    m_log->debug("[vscpl1drv-can4vscp] No answer at 115200 baud, trying {} baud.",
+                 can4vscp_baudrateFromCode(m_nBaud));
+    bFound = bAtConfiguredBaudrate = probeAdapter(3);
+    if (!bFound) {
+      setHostBaudrate(SET_BAUDRATE_115200);
     }
+  }
 
-    SLEEP(100);
+  if (bFound) {
+    m_log->debug("[vscpl1drv-can4vscp] CAN4VSCP device found.");
   }
 
   // Give up if not found
   if (!bFound) {
     // Failure
-    spdlog::error("[vscpl1drv-can4vscp] NOOP initial command test failed. CAN4VSCP device not found.");
+    m_log->error("[vscpl1drv-can4vscp] NOOP initial command test failed. CAN4VSCP device not found.");
     if (m_bStrict) {
       close();
       return CANAL_ERROR_INIT_FAIL;
     }
   }
   else {
-    spdlog::debug("[vscpl1drv-can4vscp] NOOP initial command test success.");
+    m_log->debug("[vscpl1drv-can4vscp] NOOP initial command test success.");
   }
 
   m_bOpen = true;
 
   // Get capabilities of device
   // We skip response and use defaults if call is not successful
-  spdlog::debug("[vscpl1drv-can4vscp] Getting device capabilities.");
+  m_log->debug("[vscpl1drv-can4vscp] Getting device capabilities.");
   getDeviceCapabilities();
 
   // If timestamp needs to be enabled we enabled it here
   if (m_initFlag & CAN4VSCP_FLAG_ENABLE_TIMESTAMP) {
 
-    spdlog::debug("[vscpl1drv-can4vscp] Enabling timestamp.");
+    m_log->debug("[vscpl1drv-can4vscp] Enabling timestamp.");
 
     uint8_t conf = 1;
-    spdlog::debug("[vscpl1drv-can4vscp] Sending timestamp enable command.");
+    m_log->debug("[vscpl1drv-can4vscp] Sending timestamp enable command.");
     if (!sendConfigWait(VSCP_DRIVER_CONFIG_TIMESTAMP, &conf, 1, &Msg, 500)) {
       // Failure
-      spdlog::error("[vscpl1drv-can4vscp] Enable of timestamp failed.");
+      m_log->error("[vscpl1drv-can4vscp] Enable of timestamp failed.");
       if (m_bStrict) {
         close();
-        spdlog::debug("[vscpl1drv-can4vscp] Strict mode: Closing device due to timestamp enable failure.");
+        m_log->debug("[vscpl1drv-can4vscp] Strict mode: Closing device due to timestamp enable failure.");
         return CANAL_ERROR_INIT_FAIL;
       }
     }
     else {
-      spdlog::debug("[vscpl1drv-can4vscp] Enable of timestamp success.");
+      m_log->debug("[vscpl1drv-can4vscp] Enable of timestamp success.");
     }
   }
 
-  // If non standard baudrate we change it here
-  if (SET_BAUDRATE_115200 != m_nBaud) {
-
-    spdlog::debug("[vscpl1drv-can4vscp] Sending CAN bitrate configuration command. Baudrate: {}", m_nBaud);
-
-    uint8_t conf = m_nBaud;
-    if (!sendConfigWait(VSCP_DRIVER_CONFIG_BAUDRATE, &conf, 1, &Msg, 500)) {
-      // Failure
-      spdlog::error("[vscpl1drv-can4vscp] Config of CAN bitrate failed.");
+  // If a non standard baud rate is configured we switch the serial link here
+  if ((SET_BAUDRATE_115200 != m_nBaud) && !bAtConfiguredBaudrate) {
+    if (!switchLinkBaudrate()) {
+      m_log->error("[vscpl1drv-can4vscp] Switch of serial link baud rate failed.");
       if (m_bStrict) {
         close();
-        spdlog::debug("[vscpl1drv-can4vscp] Strict mode: Closing device due to CAN bitrate configuration failure.");
+        m_log->debug("[vscpl1drv-can4vscp] Strict mode: Closing device due to baud rate switch failure.");
         return CANAL_ERROR_INIT_FAIL;
       }
-    }
-    else {
-      spdlog::debug("[vscpl1drv-can4vscp] Config of CAN bitrate success.");
     }
   }
 
   // Wait for ACK
   if (m_initFlag & CAN4VSCP_FLAG_ENABLE_WAIT_FOR_ACK) {}
 
-  spdlog::debug("[vscpl1drv-can4vscp] Waiting for ACK if enabled.");
+  m_log->debug("[vscpl1drv-can4vscp] Waiting for ACK if enabled.");
 
   // Set interface in requested mode.
   switch (m_initFlag & 0x03) {
 
     case 1:
-      spdlog::debug("[vscpl1drv-can4vscp] Setting interface to listen mode.");
+      m_log->debug("[vscpl1drv-can4vscp] Setting interface to listen mode.");
       if (!sendCommandWait(VSCP_CAN4VSCP_DRIVER_COMMAND_LISTEN, NULL, 0, &Msg, 1000)) {
         // Failure
-        spdlog::error("[vscpl1drv-can4vscp] Failed to open device in listen mode");
+        m_log->error("[vscpl1drv-can4vscp] Failed to open device in listen mode");
         if (m_bStrict) {
           close();
-          spdlog::debug("[vscpl1drv-can4vscp] Strict mode: Closing device due to listen mode open failure.");
+          m_log->debug("[vscpl1drv-can4vscp] Strict mode: Closing device due to listen mode open failure.");
           return CANAL_ERROR_INIT_FAIL;
         }
       }
       else {
-        spdlog::debug("[vscpl1drv-can4vscp] Open listen mode success.");
+        m_log->debug("[vscpl1drv-can4vscp] Open listen mode success.");
       }
       break;
 
     case 2:
       if (!sendCommandWait(VSCP_CAN4VSCP_DRIVER_COMMAND_LOOPBACK, NULL, 0, &Msg, 1000)) {
         // Failure
-        spdlog::error("[vscpl1drv-can4vscp] Failed to open device in loopback mode.");
+        m_log->error("[vscpl1drv-can4vscp] Failed to open device in loopback mode.");
         if (m_bStrict) {
           close();
-          spdlog::debug("[vscpl1drv-can4vscp] Strict mode: Closing device due to loopback mode open failure.");
+          m_log->debug("[vscpl1drv-can4vscp] Strict mode: Closing device due to loopback mode open failure.");
           return CANAL_ERROR_INIT_FAIL;
         }
       }
       else {
 
-        spdlog::debug("[vscpl1drv-can4vscp] Open loopback mode success.");
+        m_log->debug("[vscpl1drv-can4vscp] Open loopback mode success.");
       }
       break;
 
@@ -889,20 +875,20 @@ CCan4VSCPObj::open(const char *pConfig, unsigned long flags)
     default:
       if (!sendCommandWait(VSCP_CAN4VSCP_DRIVER_COMMAND_OPEN, NULL, 0, &Msg, 1000)) {
         // Failure
-        spdlog::error("[vscpl1drv-can4vscp] Failed to open device in standard mode.");
+        m_log->error("[vscpl1drv-can4vscp] Failed to open device in standard mode.");
         if (m_bStrict) {
           close();
-          spdlog::debug("[vscpl1drv-can4vscp] Strict mode: Closing device due to standard mode open failure.");
+          m_log->debug("[vscpl1drv-can4vscp] Strict mode: Closing device due to standard mode open failure.");
           return CANAL_ERROR_INIT_FAIL;
         }
       }
       else {
-        spdlog::debug("[vscpl1drv-can4vscp] Open standard mode success.");
+        m_log->debug("[vscpl1drv-can4vscp] Open standard mode success.");
       }
       break;
   }
 
-  spdlog::debug("[vscpl1drv-can4vscp] Open procedure completed.");
+  m_log->debug("[vscpl1drv-can4vscp] Open procedure completed.");
   return CANAL_ERROR_SUCCESS;
 }
 
@@ -915,15 +901,15 @@ CCan4VSCPObj::close(void)
 {
   cmdResponseMsg Msg;
 
-  spdlog::debug("[vscpl1drv-can4vscp] Closing driver");
+  m_log->debug("[vscpl1drv-can4vscp] Closing driver");
 
   // Do nothing if already terminated
   if (!m_bRun) {
-    spdlog::warn("[vscpl1drv-can4vscp] Driver already terminated.");
+    m_log->warn("[vscpl1drv-can4vscp] Driver already terminated.");
     return CANAL_ERROR_SUCCESS;
   }
 
-  spdlog::debug("[vscpl1drv-can4vscp] Sending close command to the device.");
+  m_log->debug("[vscpl1drv-can4vscp] Sending close command to the device.");
   sendCommandWait(VSCP_CAN4VSCP_DRIVER_COMMAND_CLOSE, NULL, 0, &Msg, 1000);
 
   m_bRun  = false;
@@ -941,12 +927,12 @@ CCan4VSCPObj::close(void)
   semaphorePost(&m_transmitDataGetSem);
   semaphorePost(&m_transmitAckNackSem);
 
-  spdlog::debug("[vscpl1drv-can4vscp] Closing driver: Semaphores released.");
+  m_log->debug("[vscpl1drv-can4vscp] Closing driver: Semaphores released.");
 #endif
 
   // Wait for the worker threads to terminate before any resource
   // they use is released
-  spdlog::debug("[vscpl1drv-can4vscp] Closing driver: Waiting for threads to terminate.");
+  m_log->debug("[vscpl1drv-can4vscp] Closing driver: Waiting for threads to terminate.");
 #ifdef WIN32
   DWORD rv;
 
@@ -969,19 +955,19 @@ CCan4VSCPObj::close(void)
 #else
   pthread_join(m_threadIdReceive, NULL);
   pthread_join(m_threadIdTransmit, NULL);
-  spdlog::debug("[vscpl1drv-can4vscp] Closing driver: Threads joined.");
+  m_log->debug("[vscpl1drv-can4vscp] Closing driver: Threads joined.");
 #endif
 
   // Close the com port if its open
   if (isPortOpen()) {
-    spdlog::debug("[vscpl1drv-can4vscp] Closing driver: Closing channel.");
+    m_log->debug("[vscpl1drv-can4vscp] Closing driver: Closing channel.");
     m_com.close();
-    spdlog::debug("[vscpl1drv-can4vscp] Closing driver: Channel closed.");
+    m_log->debug("[vscpl1drv-can4vscp] Closing driver: Channel closed.");
   }
 
   // Mutexes/semaphores are destroyed in the destructor so the
   // channel can be reopened after close
-  spdlog::debug("[vscpl1drv-can4vscp] Driver close success.");
+  m_log->debug("[vscpl1drv-can4vscp] Driver close success.");
 
   return CANAL_ERROR_SUCCESS;
 }
@@ -995,23 +981,26 @@ CCan4VSCPObj::softOpen()
 {
   cmdResponseMsg Msg;
 
+  // With a non standard baud rate, an adapter that has restarted runs
+  // at 115200 baud again and nothing gets through until the link is
+  // switched back to the configured rate
+  if ((SET_BAUDRATE_115200 != m_nBaud) && !probeAdapter(1)) {
+    m_log->debug("[vscpl1drv-can4vscp] Soft open: no answer at {} baud, retrying at 115200.",
+                 can4vscp_baudrateFromCode(m_nBaud));
+    if (!setHostBaudrate(SET_BAUDRATE_115200) || !switchLinkBaudrate()) {
+      // We don't close the serial channel but try again later. Go back
+      // to the configured rate so an adapter that is still running at
+      // that rate is found next time.
+      setHostBaudrate(m_nBaud);
+      return CANAL_ERROR_INIT_FAIL;
+    }
+  }
+
   // If timestamp needs to be enabled we enabled it here
   if (m_initFlag & CAN4VSCP_FLAG_ENABLE_TIMESTAMP) {
 
     uint8_t conf = 1;
     if (!sendConfigWait(VSCP_DRIVER_CONFIG_TIMESTAMP, &conf, 1, &Msg, 500)) {
-      // Failure
-      // We don't close the serial channel but
-      // instead try again later
-      return CANAL_ERROR_INIT_FAIL;
-    }
-  }
-
-  // If non standard baudrate we change it here
-  if (SET_BAUDRATE_115200 != m_nBaud) {
-
-    uint8_t conf = m_nBaud;
-    if (!sendConfigWait(VSCP_DRIVER_CONFIG_BAUDRATE, &conf, 1, &Msg, 500)) {
       // Failure
       // We don't close the serial channel but
       // instead try again later
@@ -1064,133 +1053,18 @@ CCan4VSCPObj::softOpen()
 int
 CCan4VSCPObj::OpenSerialInterface(void)
 {
-  spdlog::debug("[vscpl1drv-can4vscp] Entering OpenSerialInterface.");
+  m_log->debug("[vscpl1drv-can4vscp] Entering OpenSerialInterface.");
 
 
+  // The adapter always starts at 115200 baud. A configured baud rate
+  // is switched to later, see switchLinkBaudrate().
 #ifdef WIN32
   int nComPort = m_nComPort;
-  DWORD baud   = 115200;
 #else
   const char *szDrvParams = m_deviceName;
-  char szBaud[PATH_MAX];
-  strcpy(szBaud, "115200");
 #endif
 
-#ifdef WIN32
-  switch (m_nBaud) {
-
-    case SET_BAUDRATE_128000:
-      baud = 128000;
-      break;
-
-    case SET_BAUDRATE_230400:
-      baud = 230400;
-      break;
-
-    case SET_BAUDRATE_256000:
-      baud = 256000;
-      break;
-
-    case SET_BAUDRATE_460800:
-      baud = 460800;
-      break;
-
-    case SET_BAUDRATE_500000:
-      baud = 500000;
-      break;
-
-    case SET_BAUDRATE_625000:
-      baud = 625000;
-      break;
-
-    case SET_BAUDRATE_921600:
-      baud = 921600;
-      break;
-
-    case SET_BAUDRATE_1000000:
-      baud = 1000000;
-      break;
-
-    case SET_BAUDRATE_9600:
-      baud = 9600;
-      break;
-
-    case SET_BAUDRATE_19200:
-      baud = 19200;
-      break;
-
-    case SET_BAUDRATE_38400:
-      baud = 38400;
-      break;
-
-    case SET_BAUDRATE_57600:
-      baud = 57600;
-      break;
-
-    case SET_BAUDRATE_115200:
-    default:
-      baud = 115200;
-      break;
-  }
-#else
-  switch (m_nBaud) {
-
-    case SET_BAUDRATE_128000:
-      strcpy(szBaud, "128000");
-      break;
-
-    case SET_BAUDRATE_230400:
-      strcpy(szBaud, "230400");
-      break;
-
-    case SET_BAUDRATE_256000:
-      strcpy(szBaud, "256000");
-      break;
-
-    case SET_BAUDRATE_460800:
-      strcpy(szBaud, "460800");
-      break;
-
-    case SET_BAUDRATE_500000:
-      strcpy(szBaud, "500000");
-      break;
-
-    case SET_BAUDRATE_625000:
-      strcpy(szBaud, "625000");
-      break;
-
-    case SET_BAUDRATE_921600:
-      strcpy(szBaud, "921600");
-      break;
-
-    case SET_BAUDRATE_1000000:
-      strcpy(szBaud, "1000000");
-      break;
-
-    case SET_BAUDRATE_9600:
-      strcpy(szBaud, "9600");
-      break;
-
-    case SET_BAUDRATE_19200:
-      strcpy(szBaud, "19200");
-      break;
-
-    case SET_BAUDRATE_38400:
-      strcpy(szBaud, "38400");
-      break;
-
-    case SET_BAUDRATE_57600:
-      strcpy(szBaud, "57600");
-      break;
-
-    case SET_BAUDRATE_115200:
-    default:
-      strcpy(szBaud, "115200");
-      break;
-  }
-#endif
-
-    // Open the com port
+  // Open the com port
 #ifdef WIN32
   if (!m_com.init(nComPort,
                   CBR_115200,
@@ -1198,14 +1072,14 @@ CCan4VSCPObj::OpenSerialInterface(void)
                   NOPARITY,
                   ONESTOPBIT,
                   (m_initFlag & CAN4VSCP_FLAG_ENABLE_HARDWARE_HANDSHAKE) ? HANDSHAKE_HARDWARE : HANDSHAKE_NONE)) {
-    spdlog::error("[vscpl1drv-can4vscp] Initializing COM port {} with baud rate {}", nComPort, CBR_115200);
+    m_log->error("[vscpl1drv-can4vscp] Initializing COM port {} with baud rate {}", nComPort, CBR_115200);
     return CANAL_ERROR_INIT_FAIL;
   }
 #else
 
   // if open we have nothing to do
   if (isPortOpen()) {
-    spdlog::warn("[vscpl1drv-can4vscp] Serial port is already open. Aborting! ");
+    m_log->warn("[vscpl1drv-can4vscp] Serial port is already open. Aborting! ");
     return CANAL_ERROR_SUCCESS;
   }
 
@@ -1213,11 +1087,11 @@ CCan4VSCPObj::OpenSerialInterface(void)
   // Open Serial Port
   //----------------------------------------------------------------------
   if (!m_com.open(szDrvParams)) {
-    spdlog::error("[vscpl1drv-can4vscp] Open [{}] failed: {}", szDrvParams, strerror(errno));
+    m_log->error("[vscpl1drv-can4vscp] Open [{}] failed: {}", szDrvParams, strerror(errno));
     return CANAL_ERROR_INIT_FAIL;
   }
 
-  spdlog::debug("[vscpl1drv-can4vscp] Open of port [{}] successful", szDrvParams);
+  m_log->debug("[vscpl1drv-can4vscp] Open of port [{}] successful", szDrvParams);
 
   //----------------------------------------------------------------------
   // Com::setParam( char *baud, char *parity, char *bits, int HWFlow, int SWFlow
@@ -1232,6 +1106,84 @@ CCan4VSCPObj::OpenSerialInterface(void)
 #endif // Windows/Linux
 
   return CANAL_ERROR_SUCCESS;
+}
+
+//////////////////////////////////////////////////////////////////////
+// setHostBaudrate
+//
+
+bool
+CCan4VSCPObj::setHostBaudrate(uint8_t code)
+{
+  const uint32_t baudrate = can4vscp_baudrateFromCode(code);
+  if (0 == baudrate) {
+    m_log->error("[vscpl1drv-can4vscp] Invalid baud rate code {}", code);
+    return false;
+  }
+
+#ifdef WIN32
+  const bool rv = can4vscp_setSerialSpeed(m_com.getHandle(), baudrate);
+#else
+  const bool rv = can4vscp_setSerialSpeed(m_com.getFD(), baudrate);
+#endif
+  if (rv) {
+    m_log->debug("[vscpl1drv-can4vscp] Host serial port set to {} baud", baudrate);
+  }
+  else {
+    m_log->error("[vscpl1drv-can4vscp] Unable to set host serial port to {} baud", baudrate);
+  }
+  return rv;
+}
+
+//////////////////////////////////////////////////////////////////////
+// probeAdapter
+//
+
+bool
+CCan4VSCPObj::probeAdapter(int tries)
+{
+  cmdResponseMsg msg;
+
+  for (int i = 0; i < tries; i++) {
+    if (sendCommandWait(VSCP_CAN4VSCP_DRIVER_COMMAND_NOOP, NULL, 0, &msg, 500)) {
+      return true;
+    }
+    SLEEP(100);
+  }
+  return false;
+}
+
+//////////////////////////////////////////////////////////////////////
+// switchLinkBaudrate
+//
+
+bool
+CCan4VSCPObj::switchLinkBaudrate(void)
+{
+  cmdResponseMsg msg;
+  uint8_t conf = m_nBaud;
+
+  m_log->debug("[vscpl1drv-can4vscp] Switching serial link to {} baud", can4vscp_baudrateFromCode(m_nBaud));
+
+  // The adapter ACKs at the old rate and then switches
+  if (!sendConfigWait(VSCP_DRIVER_CONFIG_BAUDRATE, &conf, 1, &msg, 500)) {
+    m_log->error("[vscpl1drv-can4vscp] Adapter did not accept baud rate code {}", m_nBaud);
+    return false;
+  }
+
+  if (!setHostBaudrate(m_nBaud)) {
+    return false;
+  }
+
+  // Give the adapter time to reopen its port, then check the link
+  SLEEP(20);
+  if (!probeAdapter(3)) {
+    m_log->error("[vscpl1drv-can4vscp] Adapter does not answer at {} baud", can4vscp_baudrateFromCode(m_nBaud));
+    return false;
+  }
+
+  m_log->debug("[vscpl1drv-can4vscp] Serial link running at {} baud", can4vscp_baudrateFromCode(m_nBaud));
+  return true;
 }
 
 //////////////////////////////////////////////////////////////////////
@@ -2007,7 +1959,7 @@ CCan4VSCPObj::serialData2StateMachine(void)
   // Read RS-232 data
   c = m_com.readChar(&cnt);
   if (cnt > 0) {
-    spdlog::trace("cnt={:02X}", c);
+    m_log->trace("cnt={:02X}", c);
   }
   else if (cnt < 0) {
 
@@ -2017,7 +1969,7 @@ CCan4VSCPObj::serialData2StateMachine(void)
     }
 
     // errno is set to EAGAIN if no data is available, otherwise it indicates an error
-    spdlog::error("Read char error [{}] errno[{}]", c, errno);
+    m_log->error("Read char error [{}] errno[{}]", c, errno);
 
     switch (errno) {
 
@@ -2025,23 +1977,23 @@ CCan4VSCPObj::serialData2StateMachine(void)
         break;
 
       case EIO: // device likely disconnected or faulted
-        spdlog::error("Serial I/O error — device may have disconnected\n");
+        m_log->error("Serial I/O error — device may have disconnected\n");
         // consider closing fd and attempting reopen
         break;
 
       case EPIPE:
-        spdlog::error("USB endpoint stall (ch341/USB-serial driver) — "
+        m_log->error("USB endpoint stall (ch341/USB-serial driver) — "
                       "attempting device reset/reopen\n");
         // typically: close fd, maybe trigger a USB reset via sysfs
         // or unbind/rebind, then reopen the port
         break;
 
       case EBADF:
-        spdlog::error("Bad file descriptor — was it closed?\n");
+        m_log->error("Bad file descriptor — was it closed?\n");
         break;
 
       default:
-        spdlog::error("Unexpected read error: {}", strerror(errno));
+        m_log->error("Unexpected read error: {}", strerror(errno));
         break;
     }
 
@@ -2057,17 +2009,17 @@ CCan4VSCPObj::serialData2StateMachine(void)
       case INCOMING_STATE_NONE:
 
         if ((INCOMING_SUBSTATE_NONE == m_RxMsgSubState) && (DLE == c)) {
-          spdlog::trace("STATE_NONE/SUBSTATE_DLE");
+          m_log->trace("STATE_NONE/SUBSTATE_DLE");
           m_RxMsgSubState = INCOMING_SUBSTATE_DLE;
         }
         else if ((INCOMING_SUBSTATE_DLE == m_RxMsgSubState) && (STX == c)) {
-          spdlog::trace("STATE_STX/SUBSTATE_NONE");
+          m_log->trace("STATE_STX/SUBSTATE_NONE");
           m_RxMsgState    = INCOMING_STATE_STX;
           m_RxMsgSubState = INCOMING_SUBSTATE_NONE;
           m_lengthMsgRcv  = 0;
         }
         else {
-          spdlog::trace("STATE_NONE/SUBSTATE_NONE");
+          m_log->trace("STATE_NONE/SUBSTATE_NONE");
           m_lengthMsgRcv  = 0;
           m_RxMsgState    = INCOMING_STATE_NONE;
           m_RxMsgSubState = INCOMING_SUBSTATE_NONE;
@@ -2078,13 +2030,13 @@ CCan4VSCPObj::serialData2StateMachine(void)
       case INCOMING_STATE_STX:
 
         if ((INCOMING_SUBSTATE_NONE == m_RxMsgSubState) && (DLE == c)) {
-          spdlog::trace("STATE_STX/SUBSTATE_DLE");
+          m_log->trace("STATE_STX/SUBSTATE_DLE");
           m_RxMsgSubState = INCOMING_SUBSTATE_DLE;
         }
         else if ((INCOMING_SUBSTATE_DLE == m_RxMsgSubState) && (STX == c)) {
           // This is strange as a DLE STX is not expected here
           // We try to sync up again...
-          spdlog::trace("STATE_STX/SUBSTATE_NONE");
+          m_log->trace("STATE_STX/SUBSTATE_NONE");
           m_RxMsgState    = INCOMING_STATE_STX;
           m_RxMsgSubState = INCOMING_SUBSTATE_NONE;
           m_lengthMsgRcv  = 0;
@@ -2092,15 +2044,15 @@ CCan4VSCPObj::serialData2StateMachine(void)
         else if ((INCOMING_SUBSTATE_DLE == m_RxMsgSubState) && (ETX == c)) {
 
           // We have a packet
-          spdlog::trace("STATE_NONE/SUBSTATE_NONE");
+          m_log->trace("STATE_NONE/SUBSTATE_NONE");
           m_RxMsgState    = INCOMING_STATE_NONE;
           m_RxMsgSubState = INCOMING_SUBSTATE_NONE;
-          spdlog::trace(" ***FRAME*** \n");
+          m_log->trace(" ***FRAME*** \n");
           return true;
         }
         else if ((INCOMING_SUBSTATE_DLE == m_RxMsgSubState) && (DLE == c)) {
           // Byte stuffed DLE  i.e. DLE DLE == DLE
-          spdlog::trace("STATE_STX/SUBSTATE_NONE");
+          m_log->trace("STATE_STX/SUBSTATE_NONE");
           m_RxMsgSubState = INCOMING_SUBSTATE_NONE;
           if (m_lengthMsgRcv < sizeof(m_bufferMsgRcv)) {
             m_bufferMsgRcv[m_lengthMsgRcv++] = c;
@@ -2108,14 +2060,14 @@ CCan4VSCPObj::serialData2StateMachine(void)
           else {
             // This packet has wrong format as it has
             // too many data bytes - start all over!
-            spdlog::trace("STATE_NONE/SUBSTATE_NONE");
+            m_log->trace("STATE_NONE/SUBSTATE_NONE");
             m_lengthMsgRcv  = 0;
             m_RxMsgState    = INCOMING_STATE_NONE;
             m_RxMsgSubState = INCOMING_SUBSTATE_NONE;
           }
         } // We come here if data is received
         else {
-          spdlog::trace("STATE_STX/SUBSTATE_NONE");
+          m_log->trace("STATE_STX/SUBSTATE_NONE");
           m_RxMsgSubState = INCOMING_SUBSTATE_NONE;
           if (m_lengthMsgRcv < sizeof(m_bufferMsgRcv)) {
             m_bufferMsgRcv[m_lengthMsgRcv++] = c;
@@ -2124,7 +2076,7 @@ CCan4VSCPObj::serialData2StateMachine(void)
             // This packet has wrong format as it has
             // too many data bytes - start over!
             m_lengthMsgRcv = 0;
-            spdlog::trace("STATE_NONE/SUBSTATE_NONE");
+            m_log->trace("STATE_NONE/SUBSTATE_NONE");
             m_RxMsgState    = INCOMING_STATE_NONE;
             m_RxMsgSubState = INCOMING_SUBSTATE_NONE;
           }
@@ -2138,7 +2090,7 @@ CCan4VSCPObj::serialData2StateMachine(void)
     // Read RS-232 data
     c = m_com.readChar(&cnt);
     if (cnt > 0) {
-      spdlog::trace("Rcv={:02X}", c);
+      m_log->trace("Rcv={:02X}", c);
     }
     else if (cnt < 0) {
 
@@ -2148,7 +2100,7 @@ CCan4VSCPObj::serialData2StateMachine(void)
       }
 
       // errno is set to EAGAIN if no data is available, otherwise it indicates an error
-      spdlog::error("Read char error [{}]", c);
+      m_log->error("Read char error [{}]", c);
 
       switch (errno) {
 
@@ -2156,23 +2108,23 @@ CCan4VSCPObj::serialData2StateMachine(void)
           break;
 
         case EIO: // device likely disconnected or faulted
-          spdlog::error("Serial I/O error — device may have disconnected\n");
+          m_log->error("Serial I/O error — device may have disconnected\n");
           // consider closing fd and attempting reopen
           break;
 
         case EPIPE:
-          spdlog::error("USB endpoint stall (ch341/USB-serial driver) — "
+          m_log->error("USB endpoint stall (ch341/USB-serial driver) — "
                         "attempting device reset/reopen\n");
           // typically: close fd, maybe trigger a USB reset via sysfs
           // or unbind/rebind, then reopen the port
           break;
 
         case EBADF:
-          spdlog::error("Bad file descriptor — was it closed?\n");
+          m_log->error("Bad file descriptor — was it closed?\n");
           break;
 
         default:
-          spdlog::error("Unexpected read error: {}", strerror(errno));
+          m_log->error("Unexpected read error: {}", strerror(errno));
           break;
       }
 
@@ -2296,34 +2248,34 @@ CCan4VSCPObj::readSerialData(void)
 
     // Smallest valid frame: type, channel, seq, size (2) and CRC
     if (m_lengthMsgRcv < (VSCP_CAN4VSCP_DRIVER_POS_FRAME_PAYLOAD + 1)) {
-      spdlog::trace("Runt frame ({} bytes) dropped", m_lengthMsgRcv);
+      m_log->trace("Runt frame ({} bytes) dropped", m_lengthMsgRcv);
       return;
     }
 
     // Payload bytes actually received (frame minus header and CRC)
     const int lenPayload = m_lengthMsgRcv - (VSCP_CAN4VSCP_DRIVER_POS_FRAME_PAYLOAD + 1);
 
-    spdlog::trace("OP Operation={} payload={}", m_bufferMsgRcv[0], m_bufferMsgRcv[3] * 256 + m_bufferMsgRcv[4]);
+    m_log->trace("OP Operation={} payload={}", m_bufferMsgRcv[0], m_bufferMsgRcv[3] * 256 + m_bufferMsgRcv[4]);
     for (int g = 0; g < lenPayload; g++) {
-      spdlog::trace("{:02X}", m_bufferMsgRcv[VSCP_CAN4VSCP_DRIVER_POS_FRAME_PAYLOAD + g]);
+      m_log->trace("{:02X}", m_bufferMsgRcv[VSCP_CAN4VSCP_DRIVER_POS_FRAME_PAYLOAD + g]);
     }
 
-    spdlog::trace("CRC check");
+    m_log->trace("CRC check");
 
     // Check CRC
     if (!checkCRC()) {
-      spdlog::trace(" CRC Failed! Operation={} payload={}",
+      m_log->trace(" CRC Failed! Operation={} payload={}",
                     m_bufferMsgRcv[0],
                     m_bufferMsgRcv[3] * 256 + m_bufferMsgRcv[4]);
       return;
     }
 
-    spdlog::trace("CRC check OK");
+    m_log->trace("CRC check OK");
 
     // Check if NOOP frame
     if (VSCP_SERIAL_DRIVER_FRAME_TYPE_NOOP == (m_bufferMsgRcv[0])) {
 
-      spdlog::trace("NOOP frame");
+      m_log->trace("NOOP frame");
 
       m_activity = getClockMilliSeconds(); // activity
       sendACK(m_bufferMsgRcv[VSCP_SERIAL_DRIVER_POS_FRAME_SEQUENCY]);
@@ -2344,7 +2296,7 @@ CCan4VSCPObj::readSerialData(void)
     // [len-1]  -   ETX
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_CANAL == (m_bufferMsgRcv[0])) {
 
-      spdlog::trace("CANAL message frame");
+      m_log->trace("CANAL message frame");
       m_activity = getClockMilliSeconds(); // activity
       receiveCanalPayload(false);
     }
@@ -2354,14 +2306,14 @@ CCan4VSCPObj::readSerialData(void)
     // between the CAN id and the dlc. Size of payload is ( 9 + sizeData ).
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_CANAL_TIMESTAMP == (m_bufferMsgRcv[0])) {
 
-      spdlog::trace("Timestamped CANAL message frame");
+      m_log->trace("Timestamped CANAL message frame");
       m_activity = getClockMilliSeconds(); // activity
       receiveCanalPayload(true);
     }
     // Check for VSCP event frame
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_VSCP_EVENT == (m_bufferMsgRcv[0])) {
 
-      spdlog::trace("VSCP event frame");
+      m_log->trace("VSCP event frame");
 
       m_activity = getClockMilliSeconds();                             // activity
       sendNACK(m_bufferMsgRcv[VSCP_SERIAL_DRIVER_POS_FRAME_SEQUENCY]); // We don't handle
@@ -2370,7 +2322,7 @@ CCan4VSCPObj::readSerialData(void)
     // Check for VSCP event frame with timestamp
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_VSCP_EVENT_TIMESTAMP == (m_bufferMsgRcv[0])) {
 
-      spdlog::trace("VSCP event frame with timestamp");
+      m_log->trace("VSCP event frame with timestamp");
       m_activity = getClockMilliSeconds();                             // activity
       sendNACK(m_bufferMsgRcv[VSCP_SERIAL_DRIVER_POS_FRAME_SEQUENCY]); // We don't handle
                                                                        // VSCP events
@@ -2378,7 +2330,7 @@ CCan4VSCPObj::readSerialData(void)
     // Check for configure frame
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_CONFIGURE == (m_bufferMsgRcv[0])) {
 
-      spdlog::trace("Configure frame");
+      m_log->trace("Configure frame");
 
       m_activity = getClockMilliSeconds();                             // activity
       sendNACK(m_bufferMsgRcv[VSCP_SERIAL_DRIVER_POS_FRAME_SEQUENCY]); // We don't
@@ -2388,7 +2340,7 @@ CCan4VSCPObj::readSerialData(void)
     // Check for poll frame
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_POLL == (m_bufferMsgRcv[0])) {
 
-      spdlog::trace("Poll frame");
+      m_log->trace("Poll frame");
 
       m_activity = getClockMilliSeconds();                             // activity
       sendNACK(m_bufferMsgRcv[VSCP_SERIAL_DRIVER_POS_FRAME_SEQUENCY]); // We don't
@@ -2398,7 +2350,7 @@ CCan4VSCPObj::readSerialData(void)
     // Check for no event frame
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_NO_EVENT == (m_bufferMsgRcv[0])) {
 
-      spdlog::trace("No event frame");
+      m_log->trace("No event frame");
 
       m_activity = getClockMilliSeconds();                             // activity
       sendNACK(m_bufferMsgRcv[VSCP_SERIAL_DRIVER_POS_FRAME_SEQUENCY]); // We don't
@@ -2408,7 +2360,7 @@ CCan4VSCPObj::readSerialData(void)
     // Check for multiframe VSCP message frame
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_MULTI_FRAME_VSCP == (m_bufferMsgRcv[0])) {
 
-      spdlog::trace("Multiframe VSCP message frame");
+      m_log->trace("Multiframe VSCP message frame");
 
       m_activity = getClockMilliSeconds();                             // activity
       sendNACK(m_bufferMsgRcv[VSCP_SERIAL_DRIVER_POS_FRAME_SEQUENCY]); // We don't handle
@@ -2417,7 +2369,7 @@ CCan4VSCPObj::readSerialData(void)
     // Check for multiframe VSCP message frame with timestamp
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_MULTI_FRAME_VSCP_TIMESTAMP == (m_bufferMsgRcv[0])) {
 
-      spdlog::trace("Multiframe VSCP message frame with timestamp");
+      m_log->trace("Multiframe VSCP message frame with timestamp");
 
       m_activity = getClockMilliSeconds();                             // activity
       sendNACK(m_bufferMsgRcv[VSCP_SERIAL_DRIVER_POS_FRAME_SEQUENCY]); // We don't handle
@@ -2429,7 +2381,7 @@ CCan4VSCPObj::readSerialData(void)
     // laid out as in a CANAL message frame: id(4) + dlc(1) + data.
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_MULTI_FRAME_CANAL == (m_bufferMsgRcv[0])) {
 
-      spdlog::trace("Multiframe CANAL message frame");
+      m_log->trace("Multiframe CANAL message frame");
       m_activity = getClockMilliSeconds(); // activity
       receiveCanalPayload(false);
     }
@@ -2438,14 +2390,14 @@ CCan4VSCPObj::readSerialData(void)
     // Each frame is id(4) + timestamp(4) + dlc(1) + data.
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_MULTI_FRAME_CANAL_TIMESTAMP == (m_bufferMsgRcv[0])) {
 
-      spdlog::trace("Multiframe CANAL message frame with timestamp");
+      m_log->trace("Multiframe CANAL message frame with timestamp");
       m_activity = getClockMilliSeconds(); // activity
       receiveCanalPayload(true);
     }
     // Check for sent ACK frame
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_SENT_ACK == (m_bufferMsgRcv[0])) {
 
-      spdlog::trace("Sent ACK frame");
+      m_log->trace("Sent ACK frame");
 
       m_activity = getClockMilliSeconds(); // activity
       addToResponseQueue();
@@ -2453,7 +2405,7 @@ CCan4VSCPObj::readSerialData(void)
     // Check for sent NACK frame
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_SENT_NACK == (m_bufferMsgRcv[0])) {
 
-      spdlog::trace("Sent NACK frame");
+      m_log->trace("Sent NACK frame");
 
       m_activity = getClockMilliSeconds(); // activity
       addToResponseQueue();
@@ -2461,7 +2413,7 @@ CCan4VSCPObj::readSerialData(void)
     // Check for ACK frame
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_ACK == (m_bufferMsgRcv[0])) {
 
-      spdlog::trace("ACK frame");
+      m_log->trace("ACK frame");
 
       m_activity = getClockMilliSeconds(); // activity
       addToResponseQueue();
@@ -2469,7 +2421,7 @@ CCan4VSCPObj::readSerialData(void)
     // Check for NACK frame
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_NACK == (m_bufferMsgRcv[0])) {
 
-      spdlog::trace("NACK frame");
+      m_log->trace("NACK frame");
 
       m_activity = getClockMilliSeconds(); // activity
       addToResponseQueue();
@@ -2477,7 +2429,7 @@ CCan4VSCPObj::readSerialData(void)
     // Check for ERROR frame
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_ERROR == (m_bufferMsgRcv[0])) {
 
-      spdlog::trace("ERROR frame");
+      m_log->trace("ERROR frame");
 
       m_activity = getClockMilliSeconds(); // activity
       addToResponseQueue();
@@ -2485,7 +2437,7 @@ CCan4VSCPObj::readSerialData(void)
     // Check for command reply frame
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_COMMAND_REPLY == (m_bufferMsgRcv[0])) {
 
-      spdlog::trace("Command reply frame");
+      m_log->trace("Command reply frame");
 
       m_activity = getClockMilliSeconds(); // activity
       addToResponseQueue();
@@ -2493,7 +2445,7 @@ CCan4VSCPObj::readSerialData(void)
     // Check for capabilities response frame
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_CAPS_RESPONSE == (m_bufferMsgRcv[0])) {
 
-      spdlog::trace("Capabilities response frame");
+      m_log->trace("Capabilities response frame");
 
       m_activity = getClockMilliSeconds(); // activity
       addToResponseQueue();
@@ -2501,7 +2453,7 @@ CCan4VSCPObj::readSerialData(void)
     // Check if command frame
     else if (VSCP_SERIAL_DRIVER_FRAME_TYPE_COMMAND == (m_bufferMsgRcv[0])) {
 
-      spdlog::trace("Command frame");
+      m_log->trace("Command frame");
 
       m_activity = getClockMilliSeconds(); // activity
       addToResponseQueue();
@@ -2537,7 +2489,7 @@ transmitMessage(CCan4VSCPObj *pobj, uint8_t *pseq)
     return false;
   }
 
-    spdlog::debug("[vscpl1drv-can4vscp] transmitMessage");
+    pobj->m_log->debug("[vscpl1drv-can4vscp] transmitMessage");
   
 
   // Must be a message to transmit - fetch a copy under lock
@@ -2802,7 +2754,7 @@ workThreadTransmit(void *pObject)
 #else
   rv = 0xaa;
 
-    spdlog::debug("[vscpl1drv-can4vscp] TX thread terminating");
+    pobj->m_log->debug("[vscpl1drv-can4vscp] TX thread terminating");
   
   pthread_exit(&rv);
 #endif
@@ -2852,7 +2804,7 @@ workThreadReceive(void *pObject)
 #else
   rv = 0x55;
 
-    spdlog::debug("[vscpl1drv-can4vscp] RX thread terminating");
+    pobj->m_log->debug("[vscpl1drv-can4vscp] RX thread terminating");
   
   pthread_exit(&rv);
 #endif

@@ -24,32 +24,38 @@ As the VSCP serial protocol is very generic this free serial protocol may also b
 
 
 ```
-port[;nBaud[;udphost[:udpport]]]
+port[;nBaud[;udphost[:udpport][;loglevel]]]
 ```
 
 #### port
 The first parameter is the serial port to use (COM1, COM2 and so on). This parameter is mandatory.
 
 #### nBaud
-The second parameter is the serial baudrate and defaults to 5 which is the code for 115200 Baud.
+The second parameter is the code for the serial baud rate between the computer and the adapter (see Baudrate codes). It defaults to 0, which is 115200 baud. The adapter always starts at 115200 baud; for another code the driver tells the adapter to switch and then switches the computer's port after the adapter has acknowledged.
 
 #### udphost[:udpport]
 The third parameter is optional and enables UDP debugging. If given, all driver debug output is also sent as UDP datagrams to this host. The port defaults to 9999. See the DEBUGGING section.
 
+#### loglevel
+Optional level for syslog output: trace, debug, info, warn, error, critical or off. Defaults to info. Ignored on Windows.
+
 ### Configuration string - Linux
 
 ```
-port[;nBaud[;udphost[:udpport]]]
+port[;nBaud[;udphost[:udpport][;loglevel]]]
 ```
 
 #### port
 The first parameter is the serial port to use (*/dev/ttyS0*, */dev/ttyS1*, */dev/ttyUSB0*, */dev/ttyUSB1* and so on). This parameter is mandatory.
 
 #### nBaud
-The second parameter is the serial baudrate and defaults to 5 which is the code for 115200 Baud.
+The second parameter is the code for the serial baud rate between the computer and the adapter (see Baudrate codes). It defaults to 0, which is 115200 baud. The adapter always starts at 115200 baud; for another code the driver tells the adapter to switch and then switches the computer's port after the adapter has acknowledged.
 
 #### udphost[:udpport]
 The third parameter is optional and enables UDP debugging. If given, all driver debug output is also sent as UDP datagrams to this host. The port defaults to 9999. See the DEBUGGING section.
+
+#### loglevel
+Optional level for syslog output: trace, debug, info, warn, error, critical or off. Defaults to info. Ignored on Windows.
 
 ### Baudrate codes
 | Baudrate | Code | Error  | Windows | Linux |
@@ -96,13 +102,13 @@ Typical settings for VSCP daemon config
  | Bit 7    | Enable strict mode. Driver will terminate on all errors.  |
  | Bit 8-29 | Reserved.  |
  | Bit 30 | Enable UDP debugging. Debug output is sent as UDP datagrams to 127.0.0.1:9999 or to the target given as *udphost[:udpport]* in the configuration string. |
- | Bit 31 | Enable debug messages to LOG_DEBUG, syslog.  |
+ | Bit 31 | Debug logging to the standard log output and, on Linux and macOS, syslog.  |
 
 ## Debugging
 
 Set bit 31 (0x80000000) in the driver flags to make the driver write verbose debug messages using the standard log output (spdlog/syslog) of the host application.
 
-The driver can also mirror all its debug output as text datagrams over UDP (VSCP-UDP debugging). This makes it possible to follow driver internals live from another machine. Enabling UDP debugging implicitly enables debug logging.
+The driver can also mirror all its debug output as text datagrams over UDP (VSCP-UDP debugging). This makes it possible to follow driver internals live from another machine. The UDP output always includes debug messages; it does not change what goes to the standard log output or syslog.
 
 Enable UDP debugging either by adding the target as the third parameter of the configuration string, for example
 

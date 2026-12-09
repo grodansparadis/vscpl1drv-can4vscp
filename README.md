@@ -48,8 +48,10 @@ The driver is installed in */program files/vscpd/drivers/level1*
 All level I drivers are configured using a semicolon separated configuration string.
 
 ```bash
-port[;nBaud]
+port[;nBaud[;udphost[:udpport][;loglevel]]]
 ```
+
+Fields can be left empty to keep their default, e.g. `/dev/ttyUSB0;;;debug`.
 
 ### port
 
@@ -59,7 +61,15 @@ This parameter is mandatory.
 
 ### nBaud
 
-The second parameter is the serial baudrate and defaults to **5** which is the code for 115200 Baud.
+The second parameter is the code for the serial baud rate, see the table under *Configuration string - Linux & MacOS*. It defaults to **0**, which is 115200 baud.
+
+### udphost[:udpport]
+
+Optional target for UDP debug output, see [UDP debugging](#udp-debugging-flag-bit-30-or-configuration-string).
+
+### loglevel
+
+Optional level for syslog output: `trace`, `debug`, `info`, `warn`, `error`, `critical` or `off`. Defaults to `info`. Ignored on Windows.
 
 
 ## Configuration string -  Linux & MacOS
@@ -67,8 +77,10 @@ The second parameter is the serial baudrate and defaults to **5** which is the c
 All level I drivers are configured using a semicolon separated configuration string.
 
 ```bash
-port[;nBaud]
+port[;nBaud[;udphost[:udpport][;loglevel]]]
 ```
+
+Fields can be left empty to keep their default, e.g. `/dev/ttyUSB0;;;debug`.
 
 ### port
 
@@ -78,7 +90,17 @@ This parameter is mandatory.
 
 ### nBaud
 
-The second parameter is the serial baud rate and defaults to **5** which is the code for 115200 Baud.
+The second parameter is the code for the serial baud rate between the computer and the CAN4VSCP adapter. It defaults to **0**, which is 115200 baud.
+
+The adapter always starts at 115200 baud and does not remember a changed rate. When another code is given, the driver connects at 115200 baud, tells the adapter to switch to the new rate, switches the computer's serial port after the adapter has acknowledged, and checks that the adapter answers at the new rate. If the driver is restarted while the adapter is still running at the configured rate, the driver finds it there. If the adapter is restarted while the driver is running and reopen (flag bit 6) is enabled, the driver switches the link again.
+
+### udphost[:udpport]
+
+Optional target for UDP debug output, see [UDP debugging](#udp-debugging-flag-bit-30-or-configuration-string). An IPv6 address with a port is written `[address]:port`.
+
+### loglevel
+
+Optional level for syslog output: `trace`, `debug`, `info`, `warn`, `error`, `critical` or `off`. Defaults to `info`.
 
 | Baudrate | Code | Error  | Windows | Linux |
  | :--------: | :----: | :-----:  | :-------: | :-----: |
@@ -95,6 +117,8 @@ The second parameter is the serial baud rate and defaults to **5** which is the 
  | 19200    | 10   | 0,16%  | yes     | yes   |
  | 38400    | 11   | 0,16%  | yes     | yes   |
  | 57600    | 12   | 0.94%  | yes     | yes   |
+
+The Windows and Linux columns show the results of earlier tests. On Linux the driver can now set any rate, also the non standard ones, but whether a rate works depends on the USB serial adapter and on the error in the adapter's clock.
 
 Tests on Windows and Linux have been done on a Windows 10 machine and on a Ubuntu machine with the USB serial adapter that ship with [Frankfurt RS-232](http://www.grodansparadis.com/frankfurt/rs232/frankfurt-rs232.html).
 
@@ -137,7 +161,9 @@ Tests on Windows and Linux have been done on a Windows 10 machine and on a Ubunt
  | Bit 5    | Enable hardware handshake.  |
  | Bit 6    | Enable reopen. If the interface has been inactive for two minutes the driver reopens it logically (soft open). |
  | Bit 7    | Enable strict mode. Driver will terminate on all errors.  |
- | Bit 8-31 | Reserved.  |
+ | Bit 8-29 | Reserved.  |
+ | Bit 30   | Send debug output as UDP datagrams to 127.0.0.1:9999, see *UDP debugging*. |
+ | Bit 31   | Debug logging, see *Debug logging*. |
 
 
 ## Status return
@@ -325,7 +351,13 @@ The driver has two debug facilities that can be used to investigate problems.
 
 #### Debug logging (flag bit 31)
 
-Set bit 31 (**0x80000000**) in the driver flags to make the driver write verbose debug messages using the standard log output (spdlog/syslog) of the host application. This is useful on Linux systems.
+Set bit 31 (**0x80000000**) in the driver flags to make the driver write verbose debug messages to the standard log output of the host application and, on Linux and macOS, to syslog. Without this bit the driver logs at `info` level, and syslog at the level given in the configuration string.
+
+On Linux check syslog with
+
+```bash
+cat /var/log/syslog | grep vscpl1drv-can4vscp
+```
 
 ```xml
 flags="0x80000000"
@@ -333,11 +365,11 @@ flags="0x80000000"
 
 #### UDP debugging (flag bit 30 or configuration string)
 
-The driver can mirror all its debug output as text datagrams over UDP (VSCP-UDP debugging). This makes it possible to follow driver internals live from another machine without touching the log configuration of the host application. Enabling UDP debugging implicitly enables debug logging.
+The driver can send all its debug output as text datagrams over UDP. This makes it possible to follow driver internals live from another machine without touching the log configuration of the host application. The UDP output always includes debug messages; it does not change what goes to the standard log output or syslog.
 
 Enable it in one of two ways:
 
-1. Add the target as the third parameter of the configuration string. The port defaults to **9999**.
+1. Add the target as the third parameter of the configuration string. The target can be a host name or an address. The port defaults to **9999**.
 
 ```xml
 config="/dev/ttyUSB0;0;192.168.1.20:9999"
@@ -359,14 +391,6 @@ Each datagram is a single log line on the form `level: message`, e.g.
 
 ```
 debug: [vscpl1drv-can4vscp] Open of port [/dev/ttyUSB0] successful
-```
-
-#### Enable debug output
-
-Set bit 32 of flags (0x8000000) to enable debug output to syslog. This will give diagnostic info that will help to solve many problems. On Linux check the log with
-
-```bash
-cat /var/log/syslog | grep vscpd
 ```
 
 ### Access rights

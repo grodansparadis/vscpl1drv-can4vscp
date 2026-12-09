@@ -123,3 +123,42 @@ int can4vscp_checkCRC(const uint8_t *pbuf, uint16_t len)
 
   return (crc == pbuf[len - 1]);
 }
+
+///////////////////////////////////////////////////////////////////////////////
+// can4vscp_baudrateFromCode
+//
+
+uint32_t can4vscp_baudrateFromCode(uint8_t code)
+{
+  switch (code)
+  {
+    case SET_BAUDRATE_115200:
+      return 115200;
+    case SET_BAUDRATE_128000:
+      return 128000;
+    case SET_BAUDRATE_230400:
+      return 230400;
+    case SET_BAUDRATE_256000:
+      return 256000;
+    case SET_BAUDRATE_460800:
+      return 460800;
+    case SET_BAUDRATE_500000:
+      return 500000;
+    case SET_BAUDRATE_625000:
+      return 625000;
+    case SET_BAUDRATE_921600:
+      return 921600;
+    case SET_BAUDRATE_1000000:
+      return 1000000;
+    case SET_BAUDRATE_9600:
+      return 9600;
+    case SET_BAUDRATE_19200:
+      return 19200;
+    case SET_BAUDRATE_38400:
+      return 38400;
+    case SET_BAUDRATE_57600:
+      return 57600;
+    default:
+      return 0;
+  }
+}

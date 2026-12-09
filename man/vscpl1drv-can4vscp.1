@@ -24,24 +24,33 @@ sort of serial port available.
 .SS Configuration string \- Windows
 .IP
 .EX
-port[;nBaud[;udphost[:udpport]]]
+port[;nBaud[;udphost[:udpport][;loglevel]]]
 .EE
 .SS port
 The first parameter is the serial port to use (COM1, COM2 and so on).
 This parameter is mandatory.
 .SS nBaud
-The second parameter is the serial baudrate and defaults to 5 which is
-the code for 115200 Baud.
+The second parameter is the code for the serial baud rate between the
+computer and the adapter (see Baudrate codes).
+It defaults to 0, which is 115200 baud.
+The adapter always starts at 115200 baud; for another code the driver
+tells the adapter to switch and then switches the computer\[cq]s port
+after the adapter has acknowledged.
 .SS udphost[:udpport]
 The third parameter is optional and enables UDP debugging.
 If given, all driver debug output is also sent as UDP datagrams to this
 host.
 The port defaults to 9999.
 See the DEBUGGING section.
+.SS loglevel
+Optional level for syslog output: trace, debug, info, warn, error,
+critical or off.
+Defaults to info.
+Ignored on Windows.
 .SS Configuration string \- Linux
 .IP
 .EX
-port[;nBaud[;udphost[:udpport]]]
+port[;nBaud[;udphost[:udpport][;loglevel]]]
 .EE
 .SS port
 The first parameter is the serial port to use (\f[I]/dev/ttyS0\f[R],
@@ -49,14 +58,23 @@ The first parameter is the serial port to use (\f[I]/dev/ttyS0\f[R],
 so on).
 This parameter is mandatory.
 .SS nBaud
-The second parameter is the serial baudrate and defaults to 5 which is
-the code for 115200 Baud.
+The second parameter is the code for the serial baud rate between the
+computer and the adapter (see Baudrate codes).
+It defaults to 0, which is 115200 baud.
+The adapter always starts at 115200 baud; for another code the driver
+tells the adapter to switch and then switches the computer\[cq]s port
+after the adapter has acknowledged.
 .SS udphost[:udpport]
 The third parameter is optional and enables UDP debugging.
 If given, all driver debug output is also sent as UDP datagrams to this
 host.
 The port defaults to 9999.
 See the DEBUGGING section.
+.SS loglevel
+Optional level for syslog output: trace, debug, info, warn, error,
+critical or off.
+Defaults to info.
+Ignored on Windows.
 .SS Baudrate codes
 .PP
 .TS
@@ -304,7 +322,8 @@ T}
 T{
 Bit 31
 T}@T{
-Enable debug messages to LOG_DEBUG, syslog.
+Debug logging to the standard log output and, on Linux and macOS,
+syslog.
 T}
 .TE
 .SS Debugging
@@ -316,7 +335,8 @@ The driver can also mirror all its debug output as text datagrams over
 UDP (VSCP\-UDP debugging).
 This makes it possible to follow driver internals live from another
 machine.
-Enabling UDP debugging implicitly enables debug logging.
+The UDP output always includes debug messages; it does not change what
+goes to the standard log output or syslog.
 .PP
 Enable UDP debugging either by adding the target as the third parameter
 of the configuration string, for example
