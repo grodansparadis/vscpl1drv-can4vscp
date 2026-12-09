@@ -63,7 +63,7 @@ This parameter is mandatory.
 
 The second parameter is the code for the serial baud rate, see the table under *Configuration string - Linux & MacOS*. It defaults to **0**, which is 115200 baud.
 
-### udphost[:udpport]
+### `udphost[:udpport]`
 
 Optional target for UDP debug output, see [UDP debugging](#udp-debugging-flag-bit-30-or-configuration-string).
 
@@ -94,7 +94,7 @@ The second parameter is the code for the serial baud rate between the computer a
 
 The adapter always starts at 115200 baud and does not remember a changed rate. When another code is given, the driver connects at 115200 baud, tells the adapter to switch to the new rate, switches the computer's serial port after the adapter has acknowledged, and checks that the adapter answers at the new rate. If the driver is restarted while the adapter is still running at the configured rate, the driver finds it there. If the adapter is restarted while the driver is running and reopen (flag bit 6) is enabled, the driver switches the link again.
 
-### udphost[:udpport]
+### `udphost[:udpport]`
 
 Optional target for UDP debug output, see [UDP debugging](#udp-debugging-flag-bit-30-or-configuration-string). An IPv6 address with a port is written `[address]:port`.
 

@@ -36,6 +36,7 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 
 #include <canal.h>
 #include <crc8.h>
@@ -845,6 +846,38 @@ testLiveDriver()
     check(CANAL_ERROR_SUCCESS == obj.softOpen(), "softOpen recovers after adapter reset");
     check(460800 == emulator.adapterBaud(), "adapter switched to 460800 again");
     check(loopbackWorks(obj, 0x4602), "frames flow after softOpen");
+    obj.close();
+  }
+
+  {
+    // Idle reopen (flag bit 6): after an adapter reset with nothing to
+    // transmit, the transmit thread's inactivity check must bring the
+    // link back up on its own
+    emulator.resetAdapter();
+    std::string config = std::string(pSlaveName) + ";4";
+
+    CCan4VSCPObj obj;
+    check(CANAL_ERROR_SUCCESS ==
+            obj.open(config.c_str(), CAN4VSCP_FLAG_ENABLE_STRICT | CAN4VSCP_FLAG_ENABLE_REOPEN),
+          "open with reopen flag succeeds");
+    check(loopbackWorks(obj, 0x4610), "frames flow before the adapter reset");
+
+    const int cntBaudBefore = emulator.cntBaudConfig;
+    emulator.resetAdapter();
+
+    // Pretend the interface has been quiet for longer than the timeout
+    // (same clock as the driver: milliseconds, wrapping at 32 bits)
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    const uint32_t nowMs = (uint32_t) (1000 * tv.tv_sec + tv.tv_usec / 1000);
+    obj.m_activity       = nowMs - (SOFT_OPEN_TIMEOUT + 1000);
+
+    int waitloops = 0;
+    while ((emulator.cntBaudConfig == cntBaudBefore) && (waitloops++ < 500)) {
+      usleep(10000);
+    }
+    check(emulator.cntBaudConfig > cntBaudBefore, "idle driver switched the reset adapter again");
+    check(loopbackWorks(obj, 0x4611), "frames flow after idle reopen");
     obj.close();
   }
 

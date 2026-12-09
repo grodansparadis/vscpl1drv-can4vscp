@@ -33,6 +33,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #else
+#include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -112,6 +113,17 @@ public:
 
       m_sock = ::socket(p->ai_family, p->ai_socktype, p->ai_protocol);
       if (isSocketValid()) {
+        // Debug output is best effort: never block a driver thread on
+        // a full send buffer, drop the datagram instead
+#ifdef WIN32
+        u_long nonBlocking = 1;
+        ioctlsocket(m_sock, FIONBIO, &nonBlocking);
+#else
+        const int flags = fcntl(m_sock, F_GETFL, 0);
+        if (flags >= 0) {
+          fcntl(m_sock, F_SETFL, flags | O_NONBLOCK);
+        }
+#endif
         break;
       }
     }

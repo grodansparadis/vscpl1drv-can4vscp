@@ -2684,18 +2684,15 @@ workThreadTransmit(void *pObject)
 
     } // Transmission in progress
 
-    // If there is nothing in the queue we wait until there is
-    // something there
+    // If there is nothing in the queue we wait a while for something
+    // to arrive. On a timeout we fall through to the inactivity check
+    // below, so an idle interface is still reopened.
     if (0 == pobj->m_transmitList.nCount) {
 #ifdef WIN32
-      if (WAIT_OBJECT_0 != WaitForSingleObject(pobj->m_transmitDataGetEvent, 100)) {
-        continue;
-      }
+      WaitForSingleObject(pobj->m_transmitDataGetEvent, 100);
 #else
       res = semaphoreTimedWait(&pobj->m_transmitDataGetSem, 1);
-      if (0 != res) {
-        continue;
-      }
+      (void) res;
 #endif
     }
 
