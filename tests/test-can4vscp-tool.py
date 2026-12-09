@@ -36,8 +36,10 @@ def check(cond, text):
 class Emulator(threading.Thread):
     """Answers like the adapter firmware. CAN frames to send can be queued."""
 
-    def __init__(self, fd, canal_ack=True):
+    def __init__(self, fd, canal_ack=True, frankfurt_caps=False):
         super().__init__(daemon=True)
+        self.frankfurt_caps = frankfurt_caps
+        self.own_seq = 0
         self.fd = fd
         self.canal_ack = canal_ack
         self.parser = tool.FrameParser()
@@ -71,6 +73,10 @@ class Emulator(threading.Thread):
                 elif ftype == tool.FT_CONFIGURE:
                     ok_cfg = payload[0] != tool.CONFIG_BAUDRATE or payload[1] < len(tool.BAUD_CODES)
                     self.reply(tool.FT_ACK if ok_cfg else tool.FT_NACK, seq, bytes([0, payload[0]]))
+                elif ftype == tool.FT_CAPS_REQUEST and self.frankfurt_caps:
+                    # As the firmware: own sequence counter, {max VSCP frames, 0}
+                    self.reply(tool.FT_CAPS_RESPONSE, self.own_seq, bytes([1, 0]))
+                    self.own_seq += 1
                 elif ftype == tool.FT_CAPS_REQUEST:
                     self.reply(tool.FT_CAPS_RESPONSE, seq, bytes([0, 2, 0, 10]))
                 elif ftype == tool.FT_CANAL:
@@ -95,9 +101,9 @@ def monitor_with(emu, base, frames, duration):
     return p.returncode, first + rest
 
 
-def with_adapter(canal_ack=True):
+def with_adapter(canal_ack=True, frankfurt_caps=False):
     master, slave = pty.openpty()
-    emu = Emulator(master, canal_ack)
+    emu = Emulator(master, canal_ack, frankfurt_caps)
     emu.start()
     return emu, os.ttyname(slave), slave
 
@@ -173,6 +179,12 @@ def main():
     check(code == 0 and "id=0x00000055 dlc=1 data=42" in out and "ts=99us" in out and "2 frame(s)" in out,
           "monitor decodes CAN frames with and without timestamp")
     check(sorted(b[2] for b in acks) == [7, 8], "monitor ACKs each received CAN frame")
+    emu.stop = True
+
+    emu, name, slave = with_adapter(frankfurt_caps=True)
+    code, out = run(["-p", name, "-t", "2", "caps"])
+    check(code == 0 and "max VSCP frames 1 (2 byte reply 01 00" in out,
+          "caps: Frankfurt RS-232 reply (own sequence number, 2 bytes) decoded")
     emu.stop = True
 
     emu, name, slave = with_adapter(canal_ack=False)

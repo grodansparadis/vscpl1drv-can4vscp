@@ -138,6 +138,10 @@ def describe(body, crc_ok):
     if ftype == FT_CAPS_RESPONSE and len(payload) >= 4:
         return head + " max VSCP frames %d, max CANAL frames %d" % (
             (payload[0] << 8) | payload[1], (payload[2] << 8) | payload[3])
+    if ftype == FT_CAPS_RESPONSE and len(payload) == 2:
+        # Frankfurt RS-232 firmware: {max VSCP frames, 0}, no CANAL count
+        return head + " max VSCP frames %d (2 byte reply %s, no CANAL frame count)" % (
+            payload[0], payload.hex(" "))
     if ftype in (FT_COMMAND_REPLY, FT_ACK, FT_NACK) and len(payload) == 2:
         what = {v: k for k, v in COMMANDS.items()}.get(payload[1], payload[1])
         status = "OK" if payload[0] == 0 else "error %d" % payload[0]
@@ -309,11 +313,12 @@ class Adapter:
                     self.port.write(build_frame(FT_ACK, body[2]))
                 yield body, ok
 
-    def request(self, ftype, payload, reply_types, timeout, declared=None):
-        """Send a frame and return the reply body with the same sequence number."""
+    def request(self, ftype, payload, reply_types, timeout, declared=None, any_seq=False):
+        """Send a frame and return the reply body with the same sequence number
+        (any sequence number with any_seq)."""
         seq = self.send(ftype, payload, declared)
         for body, ok in self.frames(timeout):
-            if ok and body[2] == seq and body[0] in reply_types:
+            if ok and (any_seq or body[2] == seq) and body[0] in reply_types:
                 return body
             if self.verbose or not ok:
                 print("   (other frame) " + describe(body, ok))
@@ -475,7 +480,9 @@ def main(argv=None):
             return run_command(ad, "listen" if args.listen else "loopback" if args.loopback else "open",
                                args.timeout)
         if args.cmd == "caps":
-            body = ad.request(FT_CAPS_REQUEST, bytes([1, 10]), (FT_CAPS_RESPONSE,), args.timeout)
+            # The Frankfurt RS-232 firmware answers with its own sequence number
+            body = ad.request(FT_CAPS_REQUEST, bytes([1, 10]), (FT_CAPS_RESPONSE,), args.timeout,
+                              any_seq=True)
             if body is None:
                 print("caps: no answer (check port, baud rate and cable)")
                 return 1
