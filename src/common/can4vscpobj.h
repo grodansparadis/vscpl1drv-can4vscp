@@ -72,7 +72,7 @@ typedef sem_t vscp_sem_t;
 #include <canal-macro.h>
 #include <dllist.h>
 
-#include "can4vscp-protocol.h"
+#include <vscp-can4vscp-serial.h>
 #include "can4vscp-log.h"
 
 #include <memory>
@@ -235,7 +235,8 @@ typedef struct {
   uint8_t op;           // Operation == frametype
   uint8_t seq;          // Sequence number
   uint8_t channel;      // Channel
-  uint16_t sizePayload; // Size of payload
+  uint16_t sizePayload; // Size of payload as given in the frame header
+  uint16_t lenPayload;  // Number of payload bytes actually received and stored
   uint8_t payload[512]; // Message payload
 } cmdResponseMsg;
 
@@ -303,7 +304,7 @@ public:
   /*!
       Set the speed of the host side serial port.
 
-      @param code Baud rate code (SET_BAUDRATE_...).
+      @param code Baud rate code (VSCP_CAN4VSCP_BAUDRATE_...).
       @return true on success.
   */
   bool setHostBaudrate(uint8_t code);
@@ -519,10 +520,10 @@ public:
 
   /*!
       Parse the CANAL frame(s) in the payload of the received frame
-      in m_bufferMsgRcv and add them to the receive queue.
-      @param bTimestamp true if each frame carries a four byte timestamp
+      in m_bufferMsgRcv (CANAL, CANAL_TIMESTAMP, MULTI_FRAME_CANAL or
+      MULTI_FRAME_CANAL_TIMESTAMP) and add them to the receive queue.
    */
-  void receiveCanalPayload(bool bTimestamp);
+  void receiveCanalPayload(void);
 
   /*!
       Check if the serial port is open. Comm (Linux) marks a closed
@@ -781,7 +782,7 @@ public:
 #endif
 
   /*!
-      Configured baudrate code (SET_BAUDRATE_...) for the serial link
+      Configured baudrate code (VSCP_CAN4VSCP_BAUDRATE_...) for the serial link
   */
   uint8_t m_nBaud;
 
@@ -792,14 +793,10 @@ public:
   std::shared_ptr<spdlog::logger> m_log;
 
   /*!
-      State for incoming frames
+      Decoder for the incoming byte stream. Destuffed frames are put
+      in m_bufferMsgRcv.
    */
-  int m_RxMsgState;
-
-  /*!
-      Substate for incoming frames
-   */
-  int m_RxMsgSubState;
+  vscp_can4vscp_decoder_t m_decoder;
 
   /*!
       General receive buffer

@@ -13,6 +13,8 @@ tagged, rename **Unreleased** to the version and date, and start a new
 - The helper tool shows CAN frames as VSCP events: class and type names, sender, priority, and measurement values with units (`--no-vscp` for plain CAN). Names are generated from the vscp headers by `helpers/python/gen-vscp-names.py`
 - Helper tool: the first command after opening the port is sent again once if it gets no answer (the adapter misses the first frame after power up); CAN frames are never sent twice
 - Helper tool `selftest`: checks that the adapter answers and its capabilities reply; `--loopback` also checks that a frame comes back with the same CAN id
+- The serial protocol code (framing, byte stuffing, CRC, frame decoding, CAN payload parsing) moved to `vscp-can4vscp-serial.cpp/.h` in the vscp repository (src/vscp/common); `src/common/can4vscp-protocol.*` is removed. The receiver now drops a frame with a bad escape sequence (a DLE followed by anything other than STX, ETX or DLE) instead of keeping the byte, and the capabilities reply is also read in the two byte form the Frankfurt RS-232 sends
+- Replies from the adapter (capabilities, command replies, configure ACK/NACK) are only read as far as bytes were received. A reply whose header claims more bytes than it holds is ignored instead of read from uninitialised memory
 
 ## v26.12.11 - 2026-12-09
 

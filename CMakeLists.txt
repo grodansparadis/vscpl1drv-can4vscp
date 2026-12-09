@@ -57,7 +57,7 @@ endif()
 
 set(DRIVER_SOURCES
     src/common/can4vscpobj.cpp
-    src/common/can4vscp-protocol.cpp
+    ${VSCP_VSCP_COMMON_DIR}/vscp-can4vscp-serial.cpp
     src/common/can4vscp-log.cpp
     src/common/can4vscp-serial-speed.cpp
     ${VSCP_COMMON_DIR}/crc8.c
@@ -145,7 +145,7 @@ if(UNIX AND BUILD_DRIVER_TESTS)
     add_executable(test-can4vscpobj
         tests/test-can4vscpobj.cpp
         src/common/can4vscpobj.cpp
-        src/common/can4vscp-protocol.cpp
+        ${VSCP_VSCP_COMMON_DIR}/vscp-can4vscp-serial.cpp
         src/common/can4vscp-log.cpp
         src/common/can4vscp-serial-speed.cpp
         ${VSCP_COMMON_DIR}/crc8.c
