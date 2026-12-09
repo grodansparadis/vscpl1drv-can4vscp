@@ -31,6 +31,8 @@
 Examples:
   can4vscp-tool.py noop                       is the adapter there?
   can4vscp-tool.py -p /dev/ttyUSB1 caps       ask for its capabilities
+  can4vscp-tool.py selftest                   check the adapter, nothing on the bus
+  can4vscp-tool.py selftest --loopback        ... and the CAN id, in loopback mode
   can4vscp-tool.py open                       start CAN traffic (normal mode)
   can4vscp-tool.py open --listen              listen only
   can4vscp-tool.py monitor                    show frames until Ctrl+C
@@ -137,7 +139,10 @@ def describe(body, crc_ok):
     if ftype == FT_ERROR and len(payload) >= 1:
         return head + " adapter reports: %s" % ERROR_NAMES.get(payload[0], "error code %d" % payload[0])
     if ftype in CANAL_TYPES:
-        return head + " " + "; ".join(canal_frames(payload, CANAL_TYPES[ftype]))
+        frames = canal_frames(payload, CANAL_TYPES[ftype])
+        if len(frames) == 1:
+            return head + " " + frames[0]
+        return head.rstrip() + "".join("\n    " + f for f in frames)
     if ftype == FT_CAPS_RESPONSE and len(payload) >= 4:
         return head + " max VSCP frames %d, max CANAL frames %d" % (
             (payload[0] << 8) | payload[1], (payload[2] << 8) | payload[3])
@@ -152,24 +157,125 @@ def describe(body, crc_ok):
     return head + (" " + payload.hex(" ") if payload else "")
 
 
-def canal_frames(payload, timestamped):
-    """Decode id(4) [timestamp(4)] dlc(1) data(dlc) records."""
+def parse_canal(payload, timestamped):
+    """Parse id(4) [timestamp(4)] dlc(1) data(dlc) records into a list of
+    (id, timestamp or None, data); a malformed rest ends the list as
+    (None, None, rest)."""
     out, pos, hdr = [], 0, 9 if timestamped else 5
     while pos + hdr <= len(payload):
         rec = payload[pos:]
-        can_id = int.from_bytes(rec[0:4], "big") & 0x1FFFFFFF
         dlc = rec[hdr - 1]
         if dlc > 8 or pos + hdr + dlc > len(payload):
-            out.append("malformed: " + rec.hex(" "))
+            out.append((None, None, bytes(rec)))
             break
-        text = "id=0x%08X dlc=%d" % (can_id, dlc)
-        if timestamped:
-            text += " ts=%dus" % int.from_bytes(rec[4:8], "big")
-        if dlc:
-            text += " data=" + rec[hdr:hdr + dlc].hex(" ")
-        out.append(text)
+        can_id = int.from_bytes(rec[0:4], "big") & 0x1FFFFFFF
+        ts = int.from_bytes(rec[4:8], "big") if timestamped else None
+        out.append((can_id, ts, bytes(rec[hdr:hdr + dlc])))
         pos += hdr + dlc
+    return out
+
+
+def canal_frames(payload, timestamped):
+    """One text per CAN frame in the payload."""
+    out = []
+    for can_id, ts, data in parse_canal(payload, timestamped):
+        if can_id is None:
+            out.append("malformed: " + data.hex(" "))
+            continue
+        text = "id=0x%08X dlc=%d" % (can_id, len(data))
+        if ts is not None:
+            text += " ts=%dus" % ts
+        if data:
+            text += " data=" + data.hex(" ")
+        vscp = vscp_describe(can_id, data) if VSCP_DECODE else None
+        out.append("%s  [%s]" % (vscp, text) if vscp else text)
     return out or ["(empty)"]
+
+
+# ---------------------------------------------------------------------------
+# VSCP Level I over CAN: id bits 26-28 priority, 25 hard coded, 16-24 class,
+# 8-15 type, 0-7 nickname of the sender. Names come from vscp_names.py.
+
+VSCP_DECODE = True
+
+
+def _load_names():
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vscp_names.py")
+    if not os.path.exists(path):
+        return None
+    spec = importlib.util.spec_from_file_location("vscp_names", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+NAMES = _load_names()
+
+# Measurement data coding, bits 5-7 of the first data byte
+CODING_BITS, CODING_BYTES, CODING_STRING, CODING_INT, CODING_NORM, CODING_FLOAT = range(6)
+
+
+def vscp_fields(can_id):
+    """(priority, hard coded, class, type, nickname) of a VSCP CAN id."""
+    return ((can_id >> 26) & 7, bool(can_id & (1 << 25)), (can_id >> 16) & 0x1FF,
+            (can_id >> 8) & 0xFF, can_id & 0xFF)
+
+
+def vscp_event_name(vclass, vtype):
+    if NAMES is None:
+        return "class %d type %d" % (vclass, vtype)
+    cname = NAMES.CLASSES.get(vclass, "class %d" % vclass)
+    types = NAMES.TYPES.get(NAMES.TYPE_ALIASES.get(vclass, vclass), {})
+    return "%s.%s" % (cname, types.get(vtype, "type %d" % vtype))
+
+
+def measurement_value(coding, data, vtype, base_class):
+    """Text for the value after a measurement data coding byte, or None."""
+    fmt, unit, sensor = coding >> 5, (coding >> 3) & 3, coding & 7
+    value = None
+    if fmt == CODING_INT and data:
+        value = str(int.from_bytes(data, "big", signed=True))
+    elif fmt == CODING_NORM and len(data) >= 2:
+        steps = data[0] & 0x7F
+        raw = int.from_bytes(data[1:], "big", signed=True)
+        if data[0] & 0x80:
+            value = "%.*f" % (steps, raw / (10 ** steps))
+        else:
+            value = str(raw * (10 ** steps))
+    elif fmt == CODING_FLOAT and len(data) == 4:
+        import struct
+        value = "%g" % struct.unpack(">f", data)[0]
+    elif fmt == CODING_STRING:
+        value = repr(data.decode("ascii", "replace"))
+    elif fmt in (CODING_BITS, CODING_BYTES):
+        value = data.hex(" ")
+    if value is None:
+        return None
+    symbol = ""
+    if NAMES is not None and base_class == 10:
+        symbol = NAMES.UNITS.get(vtype, {}).get(unit, "unit %d" % unit)
+    else:
+        symbol = "unit %d" % unit
+    return "%s %s (sensor %d)" % (value, symbol, sensor)
+
+
+def vscp_describe(can_id, data):
+    """Readable VSCP event, e.g. 'MEASUREMENT.TEMPERATURE from 0x02 prio 3: 28.45 °C (sensor 0)'."""
+    prio, hard, vclass, vtype, node = vscp_fields(can_id)
+    text = "%s from 0x%02X prio %d" % (vscp_event_name(vclass, vtype), node, prio)
+    if hard:
+        text += " hard-coded"
+    base = NAMES.TYPE_ALIASES.get(vclass, vclass) if NAMES is not None else vclass
+    value = None
+    if base in (10, 11, 12, 13, 14) and data and vclass < 60:
+        value = measurement_value(data[0], data[1:], vtype, base)
+    elif 65 <= vclass <= 69 and len(data) >= 4:
+        # MEASUREZONE: index, zone, subzone, data coding, value
+        value = measurement_value(data[3], data[4:], vtype, base)
+        if value:
+            value += " zone %d/%d" % (data[1], data[2])
+    return text + (": " + value if value else "")
 
 
 class PortError(Exception):
@@ -408,6 +514,112 @@ def cmd_ports(args):
     return 0
 
 
+# Test frame for selftest: bits set in all five bits 24-28 and in every byte,
+# class 256 (Level II, ignored by Level I nodes) in case it reaches a bus
+SELFTEST_ID = 0x1D00A55A
+SELFTEST_DATA = bytes([0x01, 0x02, 0x10, 0x55, 0xAA, 0xFE, 0x7F, 0x80])
+
+
+def quiet_command(ad, name, timeout):
+    """Run a command, return True on an OK reply."""
+    body = ad.request(FT_COMMAND, bytes([COMMANDS[name]]), (FT_COMMAND_REPLY,), timeout)
+    return body is not None and reply_status(body, COMMANDS[name])
+
+
+def echo_round_trip(ad, mode, timeout):
+    """Put the adapter in mode, send the test frame and return
+    (command ok, send answer, id of the echo or None)."""
+    if not quiet_command(ad, mode, timeout):
+        return False, None, None
+    seq = ad.send(FT_CANAL, SELFTEST_ID.to_bytes(4, "big") + SELFTEST_DATA)
+    answer, echo_id = None, None
+    for body, ok in ad.frames(timeout):
+        if not ok:
+            continue
+        if body[0] in (FT_ACK, FT_NACK) and body[2] == seq:
+            answer = "ACK" if body[0] == FT_ACK else "NACK"
+        if body[0] in CANAL_TYPES:
+            payload = body[5:5 + ((body[3] << 8) | body[4])]
+            for can_id, _ts, data in parse_canal(payload, CANAL_TYPES[body[0]]):
+                if can_id is not None and data == SELFTEST_DATA:
+                    echo_id = can_id
+        if answer and echo_id is not None:
+            break
+    return True, answer, echo_id
+
+
+def cmd_selftest(ad, args):
+    """Check the adapter without putting anything on the bus."""
+    results = []
+
+    def report(status, name, detail):
+        results.append(status)
+        print("%-4s %-10s %s" % (status, name, detail))
+
+    print("Self test of the adapter on %s at %d baud" % (ad.port.name, args.baud))
+    try:
+        if quiet_command(ad, "noop", args.timeout):
+            report("PASS", "noop", "the adapter answers")
+        else:
+            report("FAIL", "noop", "no answer: check port, baud rate (-b) and cable")
+            return 1
+
+        seq = ad.seq
+        body = ad.request(FT_CAPS_REQUEST, bytes([1, 10]), (FT_CAPS_RESPONSE,), args.timeout, any_seq=True)
+        if body is None:
+            report("FAIL", "caps", "no capabilities reply")
+        else:
+            size = (body[3] << 8) | body[4]
+            text = describe(body, True).split("seq=")[1].split(None, 1)[1]
+            if body[2] != seq or size != 4:
+                report("WARN", "caps", "%s; non standard reply (%s), the driver uses its defaults" % (
+                    text, "own sequence number" if body[2] != seq else "size %d" % size))
+            else:
+                report("PASS", "caps", text)
+
+        if not args.loopback:
+            print("     (loopback test skipped: --loopback checks the CAN id and the LOOPBACK mode)")
+        else:
+            # Only the LOOPBACK command is used. Firmware before the fix in
+            # can4vscp-frankfurt-rs232 (PR #12) swaps LISTEN and LOOPBACK, and
+            # a frame sent in listen only mode stops the adapter answering.
+            ok, answer, echo = echo_round_trip(ad, "loopback", args.timeout)
+            if not ok:
+                report("FAIL", "loopback", "LOOPBACK command refused")
+            elif answer is None and echo is None:
+                hung = not quiet_command(ad, "noop", args.timeout)
+                if hung:
+                    report("FAIL", "loopback", "the adapter stopped answering after the test frame. Its "
+                           "firmware probably swaps LISTEN and LOOPBACK, so the frame was sent in listen "
+                           "only mode. Power cycle the adapter and update its firmware.")
+                    return summary(results)
+                report("FAIL", "loopback", "no answer to the test frame")
+            elif echo is None:
+                report("FAIL", "loopback", "no echo of the test frame (send answered %s): LOOPBACK does not "
+                       "give loopback mode" % answer)
+            else:
+                report("PASS", "loopback", "test frame echoed (send answered %s)" % answer)
+                if echo == SELFTEST_ID:
+                    report("PASS", "can-id", "id 0x%08X came back unchanged" % echo)
+                else:
+                    bits = [b for b in range(29) if (echo ^ SELFTEST_ID) >> b & 1]
+                    report("FAIL", "can-id", "sent 0x%08X, came back 0x%08X: bits %s differ" % (
+                        SELFTEST_ID, echo, ",".join(str(b) for b in bits)))
+        if quiet_command(ad, "close", args.timeout):
+            report("PASS", "close", "adapter closed")
+        else:
+            report("FAIL", "close", "CLOSE not answered")
+    except KeyboardInterrupt:
+        print()
+    return summary(results)
+
+
+def summary(results):
+    failed = results.count("FAIL")
+    print("%d passed, %d warning(s), %d failed" % (results.count("PASS"), results.count("WARN"), failed))
+    return 1 if failed else 0
+
+
 def cmd_monitor(ad, args):
     print("Showing frames from %s, Ctrl+C to stop." % ad.port.name)
     count = can_count = 0
@@ -440,6 +652,8 @@ def main(argv=None):
     ap.add_argument("-t", "--timeout", type=float, default=1.0,
                     help="seconds to wait for an answer (default %(default)s)")
     ap.add_argument("-v", "--verbose", action="store_true", help="also show the raw bytes")
+    ap.add_argument("--no-vscp", action="store_true",
+                    help="show CAN frames as plain CAN, without VSCP event decoding")
     sub = ap.add_subparsers(dest="cmd", metavar="command")
     sub.required = True
 
@@ -447,6 +661,10 @@ def main(argv=None):
     p.add_argument("--all", action="store_true", help="also ports without a description")
     sub.add_parser("noop", help="check that the adapter answers")
     sub.add_parser("caps", help="show the adapter's capabilities")
+    p = sub.add_parser("selftest", help="check the adapter and firmware (nothing is sent on the bus)")
+    p.add_argument("--loopback", action="store_true",
+                   help="also send a test frame in loopback mode to check the CAN id (firmware with "
+                        "swapped LISTEN/LOOPBACK stops answering and needs a power cycle)")
     p = sub.add_parser("open", help="start CAN traffic")
     g = p.add_mutually_exclusive_group()
     g.add_argument("--listen", action="store_true", help="listen only, never send on the bus")
@@ -465,6 +683,8 @@ def main(argv=None):
     p.add_argument("value", type=parse_byte, help="mode value, e.g. 0 for verbose")
 
     args = ap.parse_args(argv)
+    global VSCP_DECODE
+    VSCP_DECODE = not args.no_vscp
     if args.cmd == "ports":
         return cmd_ports(args)
     if args.cmd == "send" and len(args.data) > 8:
@@ -501,6 +721,8 @@ def main(argv=None):
             return 0 if body[0] == FT_ACK else 1
         if args.cmd == "monitor":
             return cmd_monitor(ad, args)
+        if args.cmd == "selftest":
+            return cmd_selftest(ad, args)
         if args.cmd == "timestamp":
             return run_config(ad, CONFIG_TIMESTAMP, 1 if args.state == "on" else 0, args.timeout,
                               "timestamp " + args.state)

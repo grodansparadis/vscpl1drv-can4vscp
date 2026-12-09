@@ -36,9 +36,15 @@ def check(cond, text):
 class Emulator(threading.Thread):
     """Answers like the adapter firmware. CAN frames to send can be queued."""
 
-    def __init__(self, fd, canal_ack=True, frankfurt_caps=False):
+    def __init__(self, fd, canal_ack=True, frankfurt_caps=False, swap_modes=False, id_bug=False):
         super().__init__(daemon=True)
         self.frankfurt_caps = frankfurt_caps
+        # Frankfurt RS-232 firmware bugs: swapped LISTEN/LOOPBACK, id byte 0 << 26.
+        # Like the real adapter, a frame sent in listen only mode hangs it.
+        self.swap_modes = swap_modes
+        self.id_bug = id_bug
+        self.hung = False
+        self.can_mode = "closed"
         self.own_seq = 0
         self.fd = fd
         self.canal_ack = canal_ack
@@ -65,10 +71,16 @@ class Emulator(threading.Thread):
                 return
             for body, ok in self.parser.feed(data):
                 self.received.append((body, ok))
+                if self.hung:
+                    continue
                 ftype, seq, payload = body[0], body[2], body[5:]
                 if not ok:
                     self.reply(tool.FT_NACK, seq)
                 elif ftype == tool.FT_COMMAND:
+                    modes = {1: "normal", 2: "listen", 3: "loopback", 4: "closed"}
+                    if self.swap_modes:
+                        modes.update({2: "loopback", 3: "listen"})
+                    self.can_mode = modes.get(payload[0], self.can_mode)
                     self.reply(tool.FT_COMMAND_REPLY, seq, bytes([0, payload[0]]))
                 elif ftype == tool.FT_CONFIGURE:
                     ok_cfg = payload[0] != tool.CONFIG_BAUDRATE or payload[1] < len(tool.BAUD_CODES)
@@ -79,8 +91,18 @@ class Emulator(threading.Thread):
                     self.own_seq += 1
                 elif ftype == tool.FT_CAPS_REQUEST:
                     self.reply(tool.FT_CAPS_RESPONSE, seq, bytes([0, 2, 0, 10]))
+                elif ftype == tool.FT_CANAL and self.can_mode == "listen":
+                    self.hung = True
                 elif ftype == tool.FT_CANAL:
                     self.reply(tool.FT_ACK if self.canal_ack else tool.FT_NACK, seq)
+                    if self.can_mode == "loopback":
+                        can_id = int.from_bytes(payload[0:4], "big")
+                        if self.id_bug:
+                            can_id = ((payload[0] << 26) | (can_id & 0xFFFFFF)) & 0x1FFFFFFF
+                        data = payload[4:]
+                        echo = can_id.to_bytes(4, "big") + bytes([len(data)]) + data
+                        self.reply(6, self.own_seq, echo)  # MULTI_FRAME_CANAL, as the firmware
+                        self.own_seq += 1
 
 
 def run(args, timeout=10):
@@ -101,9 +123,9 @@ def monitor_with(emu, base, frames, duration):
     return p.returncode, first + rest
 
 
-def with_adapter(canal_ack=True, frankfurt_caps=False):
+def with_adapter(canal_ack=True, frankfurt_caps=False, swap_modes=False, id_bug=False):
     master, slave = pty.openpty()
-    emu = Emulator(master, canal_ack, frankfurt_caps)
+    emu = Emulator(master, canal_ack, frankfurt_caps, swap_modes, id_bug)
     emu.start()
     return emu, os.ttyname(slave), slave
 
@@ -122,7 +144,25 @@ def main():
     check(tool.FrameParser().feed(bytes(bad))[0][1] is False, "parser reports a CRC error")
     check(tool.parse_baud("460800") == 4 and tool.parse_baud("4") == 4, "baud given as rate or code")
     rec = bytes([0, 0, 1, 0x23, 2, 0xAA, 0xBB])
-    check(tool.canal_frames(rec, False) == ["id=0x00000123 dlc=2 data=aa bb"], "CANAL record decoded")
+    tool.VSCP_DECODE = False
+    check(tool.canal_frames(rec, False) == ["id=0x00000123 dlc=2 data=aa bb"], "CANAL record decoded (plain CAN)")
+    tool.VSCP_DECODE = True
+    check(tool.canal_frames(rec, False) == ["PROTOCOL.SEGCTRL_HEARTBEAT from 0x23 prio 0  [id=0x00000123 dlc=2 data=aa bb]"],
+          "CANAL record decoded (VSCP)")
+
+    print("VSCP decoding (frames captured from a real bus)")
+    d = tool.vscp_describe
+    check(d(0x0C0A0602, bytes.fromhex("88820b1d")) == "MEASUREMENT.TEMPERATURE from 0x02 prio 3: 28.45 °C (sensor 0)",
+          "temperature, normalized integer")
+    check(d(0x0C0A0602, bytes.fromhex("8982fe8c")).endswith(": -3.72 °C (sensor 1)"), "negative temperature")
+    check(d(0x1C140902, bytes.fromhex("0012ff")) == "INFORMATION.NODE_HEARTBEAT from 0x02 prio 7",
+          "heartbeat name, sender and priority")
+    check(d(0x0C0A0602, bytes([0xA8]) + b"\x41\xe4\x00\x00").endswith(": 28.5 °C (sensor 0)"), "float coding")
+    check(d(0x0C0A0602, bytes([0x68, 0xFF, 0x9C])).endswith(": -100 °C (sensor 0)"), "integer coding")
+    check(d(0x0C410602, bytes([7, 1, 2, 0x88, 0x81, 0x01, 0x00])).endswith(": 25.6 °C (sensor 0) zone 1/2"),
+          "MEASUREZONE value with zone")
+    check(d(0x02000001, b"") == "PROTOCOL.GENERAL from 0x01 prio 0 hard-coded", "hard-coded bit shown")
+    check(tool.vscp_event_name(60, 6) == "MEASUREMENT64.TEMPERATURE", "aliased class uses the base class types")
 
     print("Command line")
     code, out = run(["--help"])
@@ -144,6 +184,8 @@ def main():
     check(code == 0 and "max VSCP frames 2, max CANAL frames 10" in out, "caps decoded")
     code, out = run(base + ["open", "--listen"])
     check(code == 0 and "OK (listen)" in out, "open --listen sends LISTEN")
+    code, out = run(base + ["open"])
+    check(code == 0 and "OK (open)" in out and emu.can_mode == "normal", "open sends OPEN")
     code, out = run(base + ["send", "0x1234", "1", "0x10"])
     sent = [b for b, ok in emu.received if b[0] == tool.FT_CANAL]
     check(code == 0 and "send: OK" in out and sent and sent[-1][5:] == bytes([0, 0, 0x12, 0x34, 1, 0x10]),
@@ -187,6 +229,36 @@ def main():
     code, out = run(["-p", name, "-t", "2", "caps"])
     check(code == 0 and "max VSCP frames 1 (2 byte reply 01 00" in out,
           "caps: Frankfurt RS-232 reply (own sequence number, 2 bytes) decoded")
+    emu.stop = True
+
+    emu, name, slave = with_adapter()
+    code, out = run(["-p", name, "-t", "1", "selftest"])
+    check(code == 0 and "0 failed" in out and "loopback test skipped" in out
+          and not any(b[0] == tool.FT_CANAL for b, ok in emu.received),
+          "selftest without --loopback passes and sends no CAN frame")
+    code, out = run(["-p", name, "-t", "1", "selftest", "--loopback"])
+    check(code == 0 and "PASS loopback" in out and "came back unchanged" in out and "0 failed" in out,
+          "selftest --loopback on a good adapter: echo with the same id")
+    check(emu.can_mode == "closed", "selftest leaves the adapter closed")
+    code, out = run(["-p", name, "-t", "2", "--no-vscp", "monitor", "-d", "0.3"])
+    check(code == 0, "--no-vscp accepted")
+    emu.stop = True
+
+    emu, name, slave = with_adapter(id_bug=True)
+    code, out = run(["-p", name, "-t", "1", "selftest", "--loopback"])
+    check(code == 1 and "sent 0x1D00A55A, came back 0x1400A55A: bits 24,27 differ" in out,
+          "selftest --loopback finds the id corruption and the bits")
+    emu.stop = True
+
+    emu, name, slave = with_adapter(frankfurt_caps=True, swap_modes=True, id_bug=True)
+    code, out = run(["-p", name, "-t", "1", "selftest"])
+    check(code == 0 and "WARN caps" in out and "own sequence number" in out and not emu.hung,
+          "selftest on old firmware: caps warning, adapter not hung")
+    code, out = run(["-p", name, "-t", "1", "selftest", "--loopback"])
+    check(code == 1 and "stopped answering" in out and "Power cycle" in out,
+          "selftest --loopback on old firmware explains the hang")
+    check(not any(b[0] == tool.FT_COMMAND and b[5] == tool.COMMANDS["listen"] for b, ok in emu.received),
+          "selftest never sends the LISTEN command")
     emu.stop = True
 
     emu, name, slave = with_adapter(canal_ack=False)
