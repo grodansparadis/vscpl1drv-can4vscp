@@ -7,6 +7,8 @@ tagged, rename **Unreleased** to the version and date, and start a new
 
 ## Unreleased
 
+## v26.12.35 - 2026-12-10
+
 - `CanalGetDriverInfo()` returns plain XML, as the CANAL specification says, instead of base64 that VSCP Works could not read
 - Driver information: corrected the baud rate codes (230400 to 1000000 and 9600 had the wrong code) and loopback mode, and replaced dead help links. `src/common/driverinfo.h` is generated from the XML files, and a test checks the codes against the driver
 - Replaced the dead links to the Frankfurt RS-232 product page in README.md
@@ -18,7 +20,7 @@ tagged, rename **Unreleased** to the version and date, and start a new
 - Helper tool `selftest`: checks that the adapter answers and its capabilities reply; `--loopback` also checks that a frame comes back with the same CAN id
 - Helper tool: when the adapter does not answer, the tool checks if it is in text (verbose) mode, as after a firmware update that reset its settings, and says how to switch. `mode 1` now also works from text mode
 - Helper tool: `mode`, `timestamp` and `baud` accept the ACK without payload that the Frankfurt RS-232 sends, instead of reporting "refused"
-- Accept the ACK/NACK without payload that the Frankfurt RS-232 sends to a configuration request. Before, enabling time stamps was reported as failed (open failed in strict mode), and a baud rate switch was never accepted. Switching the baud rate of a Frankfurt RS-232 does not work with firmware 1.2.0 even so: it cuts off the end of the ACK when it changes rate
+- Accept the ACK/NACK without payload that the Frankfurt RS-232 sends to a configuration request. Before, enabling time stamps was reported as failed (open failed in strict mode), and a baud rate switch was never accepted. Switching the baud rate of a Frankfurt RS-232 needs firmware 1.2.1 or later: 1.2.0 cuts off the end of the ACK when it changes rate
 - The serial protocol code (framing, byte stuffing, CRC, frame decoding, CAN payload parsing) moved to `vscp-can4vscp-serial.cpp/.h` in the vscp repository (src/vscp/common); `src/common/can4vscp-protocol.*` is removed. The receiver now drops a frame with a bad escape sequence (a DLE followed by anything other than STX, ETX or DLE) instead of keeping the byte, and the capabilities reply is also read in the two byte form the Frankfurt RS-232 sends
 - Replies from the adapter (capabilities, command replies, configure ACK/NACK) are only read as far as bytes were received. A reply whose header claims more bytes than it holds is ignored instead of read from uninitialised memory
 
