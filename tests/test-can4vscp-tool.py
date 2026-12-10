@@ -37,10 +37,16 @@ class Emulator(threading.Thread):
     """Answers like the adapter firmware. CAN frames to send can be queued."""
 
     def __init__(self, fd, canal_ack=True, frankfurt_caps=False, swap_modes=False, id_bug=False,
-                 miss_first=False):
+                 miss_first=False, text_mode=False, empty_ack=False):
         super().__init__(daemon=True)
         # Like the real adapter after power up: the first frame gets no answer
         self.miss_first = miss_first
+        # Frankfurt RS-232 firmware: ACK/NACK to CONFIGURE without a payload
+        self.empty_ack = empty_ack
+        # Text (verbose) mode: commands end with CR, frames are not understood
+        self.text_mode = text_mode
+        self.text_buf = b""
+        self.text_commands = []
         self.frankfurt_caps = frankfurt_caps
         # Frankfurt RS-232 firmware bugs: swapped LISTEN/LOOPBACK, id byte 0 << 26.
         # Like the real adapter, a frame sent in listen only mode hangs it.
@@ -59,6 +65,21 @@ class Emulator(threading.Thread):
     def reply(self, ftype, seq, payload=b""):
         os.write(self.fd, tool.build_frame(ftype, seq, payload))
 
+    def feed_text(self, data):
+        for b in data:
+            if b != 0x0D:
+                self.text_buf += bytes([b])
+                continue
+            cmd, self.text_buf = self.text_buf, b""
+            self.text_commands.append(cmd)
+            if cmd == b"VERSION":
+                os.write(self.fd, b"Version: 1.2.0\r\n+OK\r\n")
+            elif cmd == b"SET MODE VSCP":
+                self.text_mode = False
+                os.write(self.fd, b"+OK - Mode is now VSCP Driver\r\n")
+            else:
+                os.write(self.fd, b"-ERROR - Unknown command\r\n")
+
     def run(self):
         import select
         while not self.stop:
@@ -72,6 +93,9 @@ class Emulator(threading.Thread):
                 data = os.read(self.fd, 512)
             except OSError:
                 return
+            if self.text_mode:
+                self.feed_text(data)
+                continue
             for body, ok in self.parser.feed(data):
                 self.received.append((body, ok))
                 if self.hung:
@@ -90,7 +114,8 @@ class Emulator(threading.Thread):
                     self.reply(tool.FT_COMMAND_REPLY, seq, bytes([0, payload[0]]))
                 elif ftype == tool.FT_CONFIGURE:
                     ok_cfg = payload[0] != tool.CONFIG_BAUDRATE or payload[1] < len(tool.BAUD_CODES)
-                    self.reply(tool.FT_ACK if ok_cfg else tool.FT_NACK, seq, bytes([0, payload[0]]))
+                    self.reply(tool.FT_ACK if ok_cfg else tool.FT_NACK, seq,
+                               b"" if self.empty_ack else bytes([0, payload[0]]))
                 elif ftype == tool.FT_CAPS_REQUEST and self.frankfurt_caps:
                     # As the firmware: own sequence counter, {max VSCP frames, 0}
                     self.reply(tool.FT_CAPS_RESPONSE, self.own_seq, bytes([1, 0]))
@@ -129,9 +154,10 @@ def monitor_with(emu, base, frames, duration):
     return p.returncode, first + rest
 
 
-def with_adapter(canal_ack=True, frankfurt_caps=False, swap_modes=False, id_bug=False, miss_first=False):
+def with_adapter(canal_ack=True, frankfurt_caps=False, swap_modes=False, id_bug=False, miss_first=False,
+                 text_mode=False, empty_ack=False):
     master, slave = pty.openpty()
-    emu = Emulator(master, canal_ack, frankfurt_caps, swap_modes, id_bug, miss_first)
+    emu = Emulator(master, canal_ack, frankfurt_caps, swap_modes, id_bug, miss_first, text_mode, empty_ack)
     emu.start()
     return emu, os.ttyname(slave), slave
 
@@ -282,6 +308,27 @@ def main():
     check(code == 1 and len(sends) == 1, "a CAN frame is never sent twice")
     emu.stop = True
 
+    emu, name, slave = with_adapter(empty_ack=True)
+    for args in (["mode", "1"], ["timestamp", "on"], ["baud", "19200"]):
+        code, out = run(["-p", name, "-t", "1"] + args)
+        check(code == 0 and ": OK" in out, "%s: an ACK without payload (Frankfurt RS-232) is OK" % args[0])
+    emu.stop = True
+
+    emu, name, slave = with_adapter(text_mode=True)
+    for args in (["noop"], ["caps"], ["send", "0x1"], ["timestamp", "on"], ["selftest", "--loopback"]):
+        code, out = run(["-p", name, "-t", "0.5"] + args)
+        check(code == 1 and "text (verbose) mode, firmware 1.2.0" in out and "-p %s mode 1" % name in out,
+              "%s in text mode: says so and how to switch" % args[0])
+    check(emu.text_mode and b"SET MODE VSCP" not in emu.text_commands, "the check does not change the mode")
+    code, out = run(["-p", name, "-t", "0.5", "mode", "1"])
+    check(code == 0 and "switched from text mode" in out and not emu.text_mode, "mode 1 leaves text mode")
+    code, out = run(["-p", name, "-t", "1", "selftest", "--loopback"])
+    check(code == 0 and "0 failed" in out, "selftest passes after mode 1")
+    code, out = run(["-p", name, "-t", "1", "mode", "1"])
+    cfg = [b for b, ok in emu.received if b[0] == tool.FT_CONFIGURE]
+    check(code == 0 and cfg and cfg[-1][5:] == bytes([1, 1]), "mode 1 in VSCP driver mode sends CONFIGURE 1,1")
+    emu.stop = True
+
     emu, name, slave = with_adapter(canal_ack=False)
     code, out = run(["-p", name, "-t", "2", "send", "0x1"])
     check(code == 1 and "NACK" in out, "NACK on send: exit 1")
@@ -310,7 +357,7 @@ def main():
     master, slave = pty.openpty()
     t0 = time.monotonic()
     code, out = run(["-p", os.ttyname(slave), "-t", "0.5", "noop"])
-    check(code == 1 and "no answer" in out and time.monotonic() - t0 < 5, "silent adapter: exit 1 after the timeout")
+    check(code == 1 and "no answer (check port" in out and time.monotonic() - t0 < 5, "silent adapter: exit 1 after the timeout")
 
     print("%d tests, %d failed" % (count, failures))
     return 1 if failures else 0
