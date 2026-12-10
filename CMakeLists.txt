@@ -67,6 +67,7 @@ set(DRIVER_SOURCES
 if(WIN32)
     list(APPEND DRIVER_SOURCES
         src/windows/can4vscpdrv.cpp
+        src/windows/can4vscpdrv.def # exports the CANAL functions
         src/common/dlldrvobj.cpp
         ${VSCP_COMMON_DIR}/com-win32.cpp
     )

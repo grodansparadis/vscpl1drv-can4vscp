@@ -1,6 +1,6 @@
 ; can4vscpdrv.def : Declares the module parameters for the DLL.
 
-LIBRARY      "can4vscpdrv"
+LIBRARY      "vscpl1drv-can4vscp"
 
 EXPORTS
     ; Explicit exports can go here

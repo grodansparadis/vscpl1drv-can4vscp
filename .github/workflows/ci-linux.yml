@@ -8,8 +8,14 @@ on:
 jobs:
   build-and-package:
     runs-on: ubuntu-latest
+    # Built on Debian 12, so that the driver also loads on systems with an
+    # older glibc than the one on the runner
+    container: debian:bookworm
 
     steps:
+      - name: Install git
+        run: apt-get update && apt-get install -y git ca-certificates
+
       - name: Checkout
         uses: actions/checkout@v7
         with:
@@ -17,14 +23,17 @@ jobs:
 
       - name: Install build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build rpm
+          apt-get install -y build-essential cmake ninja-build rpm python3 file
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
         run: cmake --build build --config Release
+
+      - name: Check that the driver can be loaded
+        run: python3 scripts/check-driver.py build/vscpl1drv-can4vscp.so
 
       - name: Create DEB package
         run: cpack --config build/CPackConfig.cmake -G DEB -B "$PWD/dist"
