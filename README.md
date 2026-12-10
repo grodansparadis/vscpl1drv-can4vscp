@@ -5,7 +5,7 @@
 
 ![VSCP Logo](https://github.com/grodansparadis/vscp-logo/blob/master/logo_100.png)
 
-vscpl1drv-can4vscp is a VSCP level I driver ([CANAL driver](https://docs.vscp.org/#canal)) for hardware devices that export there inner functionality with the [VSCP standard serial protocol (CAN4VSCP)](https://docs.vscp.org/spec/latest/#/./vscp_over_a_serial_channel_rs-232?id=general-frame-format). A typical such device is the [Frankfurt RS-232 module](http://www.grodansparadis.com/frankfurt/rs232/frankfurt-rs232.html) from [Grodans Paradis AB](https://www.grodansparadis.com).
+vscpl1drv-can4vscp is a VSCP level I driver ([CANAL driver](https://docs.vscp.org/#canal)) for hardware devices that export there inner functionality with the [VSCP standard serial protocol (CAN4VSCP)](https://docs.vscp.org/spec/latest/#/./vscp_over_a_serial_channel_rs-232?id=general-frame-format). A typical such device is the [Frankfurt RS-232 module](https://grodansparadis.github.io/can4vscp-frankfurt-rs232/) from [Grodans Paradis AB](https://www.grodansparadis.com).
 
 Several drivers can be loaded allowing simultaneous communication with several devices on different busses.
 
@@ -120,7 +120,7 @@ Optional level for syslog output: `trace`, `debug`, `info`, `warn`, `error`, `cr
 
 The Windows and Linux columns show the results of earlier tests. On Linux the driver can now set any rate, also the non standard ones, but whether a rate works depends on the USB serial adapter and on the error in the adapter's clock.
 
-Tests on Windows and Linux have been done on a Windows 10 machine and on a Ubuntu machine with the USB serial adapter that ship with [Frankfurt RS-232](http://www.grodansparadis.com/frankfurt/rs232/frankfurt-rs232.html).
+Tests on Windows and Linux have been done on a Windows 10 machine and on a Ubuntu machine with the USB serial adapter that ship with [Frankfurt RS-232](https://grodansparadis.github.io/can4vscp-frankfurt-rs232/).
 
 ### Typical settings for VSCP daemon config for Linux
 

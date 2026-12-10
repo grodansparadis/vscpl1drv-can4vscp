@@ -7,6 +7,7 @@ tagged, rename **Unreleased** to the version and date, and start a new
 
 ## Unreleased
 
+- Replaced the dead links to the Frankfurt RS-232 product page in README.md
 - New helper tool `helpers/python/can4vscp-tool.py` with `--help`: noop, caps, open/listen/loopback, close, send, monitor (decoded CAN frames), timestamp, baud switching and port listing. It stops after a timeout and returns an exit status, and needs no extra packages on Linux and macOS
 - The old helper scripts run the new tool with their old arguments instead of looping forever; removed their compiled `.pyc` files from git
 - Test for the helper tool against an emulated adapter (`ctest`)
