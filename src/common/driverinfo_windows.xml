@@ -40,6 +40,7 @@
         <bit pos="3" width="1" type="bool" description="If this flag is set the driver will wait for an ACK from the physical device for every sent frame. This will slow down sending but make transmission very secure." infourl="https://github.com/grodansparadis/vscpl1drv-can4vscp#flags" />
         <bit pos="4" width="1" type="bool" description="If this flag is set it enable timestamps in hardware meaning the timestamp will be written by the hardware instead of by the driver. The disadvantage is that it consumes bandwidth." infourl="https://github.com/grodansparadis/vscpl1drv-can4vscp#flags" />
         <bit pos="5" width="1" type="bool" description="If this flag is set enable hardware handshake. Recommended for lower baudrates to prevent buffer overflows." infourl="https://github.com/grodansparadis/vscpl1drv-can4vscp#flags" />
+        <bit pos="6" width="1" type="bool" description="If this flag is set the driver reopens the interface logically (soft open) when it has been inactive for two minutes." infourl="https://github.com/grodansparadis/vscpl1drv-can4vscp#flags" />
     </flags>
 </config>
 

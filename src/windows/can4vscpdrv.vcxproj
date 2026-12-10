@@ -328,6 +328,7 @@ copy  /Y "$(OutDir)/$(TargetName).lib" "$(VSCP_INSTALL)\files\drivers\$(Platform
     <ClInclude Include="..\..\third-party\vscp\src\vscp\common\vscp-type.h" />
     <ClInclude Include="callback.h" />
     <ClInclude Include="..\common\can4vscpobj.h" />
+    <ClInclude Include="..\common\driverinfo.h" />
     <ClInclude Include="..\..\third-party\vscp\src\common\com-win32.h" />
     <ClInclude Include="..\common\dlldrvobj.h" />
   </ItemGroup>
