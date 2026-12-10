@@ -1775,14 +1775,19 @@ CCan4VSCPObj::wait4ConfigResponse(cmdResponseMsg *pMsg, uint8_t codeConfig, uint
 
     if (bResponse) {
 
-      if ((2 == pMsg->lenPayload) && (saveseq == pMsg->seq) && (VSCP_SERIAL_DRIVER_FRAME_TYPE_ACK == pMsg->op) &&
-          (0 == pMsg->payload[0]) && (codeConfig == pMsg->payload[1])) {
-        return true;
-      }
+      // The reply is {0, config code} or, from the Frankfurt RS-232 and the
+      // vscp-firmware adapter code, empty. The sequence number ties an empty
+      // reply to the request.
+      const bool bEmpty = (0 == pMsg->sizePayload);
+      const bool bCode  = (2 == pMsg->lenPayload) && (0 == pMsg->payload[0]) && (codeConfig == pMsg->payload[1]);
 
-      if ((2 == pMsg->lenPayload) && (saveseq == pMsg->seq) && (VSCP_SERIAL_DRIVER_FRAME_TYPE_NACK == pMsg->op) &&
-          (0 == pMsg->payload[0]) && (codeConfig == pMsg->payload[1])) {
-        return false;
+      if ((saveseq == pMsg->seq) && (bEmpty || bCode)) {
+        if (VSCP_SERIAL_DRIVER_FRAME_TYPE_ACK == pMsg->op) {
+          return true;
+        }
+        if (VSCP_SERIAL_DRIVER_FRAME_TYPE_NACK == pMsg->op) {
+          return false;
+        }
       }
     }
 

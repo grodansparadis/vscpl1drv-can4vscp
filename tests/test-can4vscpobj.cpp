@@ -88,7 +88,9 @@ section(const char *name)
 //   - CONFIGURE (3)      -> ACK (251), payload {0, configcode}. A baud
 //                           rate configuration also switches the
 //                           emulated adapter to the new rate, like the
-//                           real firmware does after the ACK.
+//                           real firmware does after the ACK. With
+//                           emptyConfigReply the ACK has no payload, as
+//                           from the Frankfurt RS-232.
 //   - CANAL (2)          -> ACK (251) + frame looped back as a received
 //                           CANAL frame so that readMsg() gets it
 // ---------------------------------------------------------------------------
@@ -133,6 +135,8 @@ public:
 
   // Behaviour switches
   std::atomic<bool> capsTruncated{ false }; // Send a truncated CAPS_RESPONSE
+  std::atomic<bool> emptyConfigReply{ false }; // ACK/NACK to CONFIGURE without payload
+  std::atomic<bool> refuseConfig{ false };     // NACK every CONFIGURE
 
 private:
   void writeAll(const uint8_t *pbuf, size_t len)
@@ -228,9 +232,13 @@ private:
       case 3: { // VSCP_SERIAL_DRIVER_FRAME_TYPE_CONFIGURE
         cntConfig++;
         lastConfigSize = sizePayload;
-        // ACK (251): payload = {0 == OK, configcode}
-        const uint8_t reply[2] = { 0, payload[0] };
-        sendFrame(251, channel, seq, 2, reply, 2);
+        // ACK (251) or NACK (252): payload = {0, configcode} or empty
+        const uint8_t reply[2]   = { 0, payload[0] };
+        const uint16_t sizeReply = emptyConfigReply ? 0 : 2;
+        sendFrame(refuseConfig ? 252 : 251, channel, seq, sizeReply, reply, sizeReply);
+        if (refuseConfig) {
+          break;
+        }
         // Like the firmware: switch rate after the ACK has been sent
         if ((VSCP_CAN4VSCP_CONFIG_BAUDRATE == payload[0]) && (2 == sizePayload)) {
           cntBaudConfig++;
@@ -997,6 +1005,66 @@ testTruncatedCaps()
 }
 
 static void
+testEmptyConfigReply()
+{
+  section("CONFIGURE answered without payload, as by the Frankfurt RS-232 (pty)");
+
+  const int fdMaster = posix_openpt(O_RDWR | O_NOCTTY);
+  if ((fdMaster < 0) || (0 != grantpt(fdMaster)) || (0 != unlockpt(fdMaster))) {
+    check(false, "unable to create pty pair");
+    return;
+  }
+
+  const char *pSlaveName = ptsname(fdMaster);
+  if (NULL == pSlaveName) {
+    check(false, "unable to get pty slave name");
+    ::close(fdMaster);
+    return;
+  }
+
+  AdapterEmulator emulator(fdMaster);
+  emulator.emptyConfigReply = true;
+  emulator.start();
+
+  {
+    CCan4VSCPObj obj;
+    std::string config = std::string(pSlaveName) + ";0";
+    check(CANAL_ERROR_SUCCESS == obj.open(config.c_str(),
+                                          CAN4VSCP_FLAG_ENABLE_STRICT | CAN4VSCP_FLAG_ENABLE_TIMESTAMP),
+          "empty ACK: timestamp enabled in strict mode");
+    obj.close();
+  }
+
+#ifdef __linux__
+  {
+    CCan4VSCPObj obj;
+    std::string config = std::string(pSlaveName) + ";4";
+    check(CANAL_ERROR_SUCCESS == obj.open(config.c_str(), CAN4VSCP_FLAG_ENABLE_STRICT),
+          "empty ACK: open with baud rate code 4 succeeds");
+    uint32_t hostBaud = 0;
+    check(can4vscp_getSerialSpeed(obj.m_com.getFD(), &hostBaud) && (460800 == hostBaud),
+          "empty ACK: host follows the adapter to 460800 (got %u)", hostBaud);
+    check(loopbackWorks(obj, 0x4620), "empty ACK: frames flow at 460800");
+    obj.close();
+  }
+  emulator.resetAdapter();
+#endif
+
+  {
+    emulator.refuseConfig = true;
+    CCan4VSCPObj obj;
+    std::string config = std::string(pSlaveName) + ";0";
+    check(CANAL_ERROR_SUCCESS != obj.open(config.c_str(),
+                                          CAN4VSCP_FLAG_ENABLE_STRICT | CAN4VSCP_FLAG_ENABLE_TIMESTAMP),
+          "empty NACK: refused timestamp fails open in strict mode");
+    obj.close();
+  }
+
+  emulator.stop();
+  ::close(fdMaster);
+}
+
+static void
 testLogAndBaudHelpers()
 {
   section("Log level and baud rate helpers");
@@ -1185,6 +1253,7 @@ main(int argc, char *argv[])
   if (!bSkipLive) {
     testLiveDriver();
     testTruncatedCaps();
+    testEmptyConfigReply();
   }
 
   printf("\n----------------------------------------\n");
