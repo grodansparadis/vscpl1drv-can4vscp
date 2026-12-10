@@ -180,6 +180,10 @@ if(UNIX AND BUILD_DRIVER_TESTS)
     if(Python3_Interpreter_FOUND)
         add_test(NAME can4vscp-tool
                  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test-can4vscp-tool.py)
+
+        # driverinfo.h must match the XML files it is generated from
+        add_test(NAME driverinfo
+                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/gen-driverinfo.py --check)
     endif()
 endif()
 

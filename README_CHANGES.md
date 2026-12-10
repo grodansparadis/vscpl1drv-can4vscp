@@ -7,7 +7,8 @@ tagged, rename **Unreleased** to the version and date, and start a new
 
 ## Unreleased
 
-- Driver information XML: corrected the baud rate codes (230400 to 1000000 and 9600 had the wrong code) and loopback mode, and replaced dead help links
+- `CanalGetDriverInfo()` returns plain XML, as the CANAL specification says, instead of base64 that VSCP Works could not read
+- Driver information: corrected the baud rate codes (230400 to 1000000 and 9600 had the wrong code) and loopback mode, and replaced dead help links. `src/common/driverinfo.h` is generated from the XML files, and a test checks the codes against the driver
 - Replaced the dead links to the Frankfurt RS-232 product page in README.md
 - New helper tool `helpers/python/can4vscp-tool.py` with `--help`: noop, caps, open/listen/loopback, close, send, monitor (decoded CAN frames), timestamp, baud switching and port listing. It stops after a timeout and returns an exit status, and needs no extra packages on Linux and macOS
 - The old helper scripts run the new tool with their old arguments instead of looping forever; removed their compiled `.pyc` files from git

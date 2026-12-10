@@ -1166,6 +1166,41 @@ liveStream(const char *pConfig, unsigned long flags, long maxFrames)
   return EXIT_SUCCESS;
 }
 
+// ---------------------------------------------------------------------------
+// Driver information: the baud rate codes must be those the driver uses
+// ---------------------------------------------------------------------------
+
+static void
+checkDriverInfo(const char *pName, const std::string &xml)
+{
+  check(0 == xml.compare(0, 5, "<?xml"), "%s: is plain XML", pName);
+
+  const size_t posFlags = xml.find("<flags>");
+  check(std::string::npos != posFlags, "%s: has flags", pName);
+
+  // All choices before the flags are baud rates
+  int cnt                  = 0;
+  const std::string choice = "<choice value=\"";
+  size_t pos               = 0;
+  while ((std::string::npos != (pos = xml.find(choice, pos))) && (pos < posFlags)) {
+    unsigned code = 0;
+    unsigned baud = 0;
+    const int n   = sscanf(xml.c_str() + pos, "<choice value=\"%u\" description = \"%u", &code, &baud);
+    check((2 == n) && (baud == vscp_can4vscp_baudrate_from_code(code)), "%s: code %u is %u baud", pName, code, baud);
+    cnt++;
+    pos += choice.length();
+  }
+  check(VSCP_CAN4VSCP_BAUDRATE_MAX == cnt, "%s: lists all %d baud rates", pName, cnt);
+}
+
+static void
+testDriverInfo(void)
+{
+  printf("\n== Driver information ==\n");
+  checkDriverInfo("Linux", DRIVERINFO_LINUX);
+  checkDriverInfo("Windows", DRIVERINFO_WINDOWS);
+}
+
 static void
 usage(const char *pName)
 {
@@ -1249,6 +1284,7 @@ main(int argc, char *argv[])
   testErrorPaths();
   testReceiveParsing();
   testLogAndBaudHelpers();
+  testDriverInfo();
 
   if (!bSkipLive) {
     testLiveDriver();
