@@ -40,6 +40,7 @@ Examples:
   can4vscp-tool.py send 0x123 1 2 3           send a CAN frame (extended id)
   can4vscp-tool.py close                      stop CAN traffic
   can4vscp-tool.py baud 460800                switch the link speed
+  can4vscp-tool.py mode 1                     text (verbose) mode -> VSCP driver mode
   can4vscp-tool.py ports                      list serial ports
 
 The port can also be set with the CAN4VSCP_PORT environment variable.
@@ -48,6 +49,7 @@ Exit status: 0 = OK, 1 = no or negative answer, 2 = usage or port error.
 
 import argparse
 import os
+import re
 import sys
 import time
 
@@ -68,6 +70,7 @@ CANAL_TYPES = {2: False, 6: False, 11: True, 12: True}  # type -> timestamped
 
 COMMANDS = {"noop": 0, "open": 1, "listen": 2, "loopback": 3, "close": 4}
 CONFIG_MODE, CONFIG_TIMESTAMP, CONFIG_BAUDRATE = 1, 2, 3
+MODE_VSCP_DRIVER = 1  # Working mode that uses this protocol (0 is text mode)
 
 # Baud rate codes of the adapter (SET_BAUDRATE_...)
 BAUD_CODES = [115200, 128000, 230400, 256000, 460800, 500000, 625000,
@@ -452,6 +455,41 @@ class Adapter:
         return None
 
 
+    def text_command(self, text, timeout=0.5):
+        """Send a text (verbose) mode command and return the answer as text.
+        Commands end with CR only: the firmware takes a LF as the first
+        character of the next command."""
+        if self.verbose:
+            print("-> %r" % (text + "\r"))
+        self.port.write(text.encode("ascii") + b"\r")
+        answer = b""
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            answer += self.port.read(0.05)
+            if re.search(rb"(\+OK|-ERROR)[^\r\n]*\r\n", answer):
+                break
+        if self.verbose and answer:
+            print("<- %r" % answer)
+        return answer.decode("ascii", "replace")
+
+    def text_mode_version(self):
+        """Firmware version if the adapter is in text (verbose) mode, else
+        None. Only asks for the version, nothing is changed."""
+        self.text_command("")  # Ends what the binary frames left in its buffer
+        m = re.search(r"Version:\s*(\S+)", self.text_command("VERSION"))
+        return m.group(1) if m else None
+
+
+def no_answer_hint(ad, hint="check port, baud rate and cable"):
+    """Why a request got no answer: text mode if the adapter is in it, else hint."""
+    version = ad.text_mode_version()
+    if version is None:
+        return hint
+    return ("the adapter is in text (verbose) mode, firmware %s; "
+            "switch it to VSCP driver mode with: can4vscp-tool.py -p %s mode %d" % (
+                version, ad.port.name, MODE_VSCP_DRIVER))
+
+
 def reply_status(body, code):
     """True for an OK reply {0, code}."""
     payload = body[5:5 + ((body[3] << 8) | body[4])]
@@ -462,7 +500,7 @@ def run_command(ad, name, timeout):
     code = COMMANDS[name]
     body = ad.request(FT_COMMAND, bytes([code]), (FT_COMMAND_REPLY,), timeout)
     if body is None:
-        print("%s: no answer (check port, baud rate and cable)" % name)
+        print("%s: no answer (%s)" % (name, no_answer_hint(ad)))
         return 1
     print(describe(body, True))
     return 0 if reply_status(body, code) else 1
@@ -471,13 +509,27 @@ def run_command(ad, name, timeout):
 def run_config(ad, code, value, timeout, label):
     body = ad.request(FT_CONFIGURE, bytes([code, value]), (FT_ACK, FT_NACK), timeout)
     if body is None:
-        print("%s: no answer (check port, baud rate and cable)" % label)
+        print("%s: no answer (%s)" % (label, no_answer_hint(ad)))
         return 1
-    if reply_status(body, code):
+    # The Frankfurt RS-232 firmware sends the ACK without a payload
+    if reply_status(body, code) or (body[0] == FT_ACK and body[3:5] == b"\x00\x00"):
         print("%s: OK" % label)
         return 0
     print("%s: refused by the adapter (%s)" % (label, describe(body, True)))
     return 1
+
+
+def cmd_mode(ad, value, timeout):
+    """Set the working mode. VSCP driver mode can also be set from text mode,
+    where the adapter only takes text commands."""
+    if value == MODE_VSCP_DRIVER and ad.text_mode_version() is not None:
+        answer = ad.text_command("SET MODE VSCP")
+        if "+OK" not in answer:
+            print("mode %d: refused by the adapter (%s)" % (value, answer.strip() or "no answer"))
+            return 1
+        print("mode %d: OK, switched from text mode to VSCP driver mode" % value)
+        return 0
+    return run_config(ad, CONFIG_MODE, value, timeout, "mode %d" % value)
 
 
 def parse_baud(text):
@@ -579,7 +631,7 @@ def cmd_selftest(ad, args):
         if quiet_command(ad, "noop", args.timeout):
             report("PASS", "noop", "the adapter answers")
         else:
-            report("FAIL", "noop", "no answer: check port, baud rate (-b) and cable")
+            report("FAIL", "noop", "no answer: " + no_answer_hint(ad, "check port, baud rate (-b) and cable"))
             return 1
 
         body = ad.request(FT_CAPS_REQUEST, bytes([1, 10]), (FT_CAPS_RESPONSE,), args.timeout, any_seq=True)
@@ -697,8 +749,8 @@ def main(argv=None):
     p.add_argument("state", choices=["on", "off"])
     p = sub.add_parser("baud", help="switch the link speed (the adapter forgets it on restart)")
     p.add_argument("rate", type=parse_baud, help="baud rate, e.g. 460800, or adapter code 0-12")
-    p = sub.add_parser("mode", help="send a raw mode configuration value")
-    p.add_argument("value", type=parse_byte, help="mode value, e.g. 0 for verbose")
+    p = sub.add_parser("mode", help="set the working mode (the adapter remembers it)")
+    p.add_argument("value", type=parse_byte, help="0 = text (verbose), 1 = VSCP driver (also from text mode)")
 
     args = ap.parse_args(argv)
     global VSCP_DECODE
@@ -725,7 +777,7 @@ def main(argv=None):
             body = ad.request(FT_CAPS_REQUEST, bytes([1, 10]), (FT_CAPS_RESPONSE,), args.timeout,
                               any_seq=True)
             if body is None:
-                print("caps: no answer (check port, baud rate and cable)")
+                print("caps: no answer (%s)" % no_answer_hint(ad))
                 return 1
             print(describe(body, True))
             return 0
@@ -733,7 +785,7 @@ def main(argv=None):
             payload = args.id.to_bytes(4, "big") + bytes(args.data)
             body = ad.request(FT_CANAL, payload, (FT_ACK, FT_NACK), args.timeout)
             if body is None:
-                print("send: no answer (is the adapter open? try: open)")
+                print("send: no answer (%s)" % no_answer_hint(ad, "is the adapter open? try: open"))
                 return 1
             print("send: %s" % ("OK" if body[0] == FT_ACK else "NACK, frame not sent"))
             return 0 if body[0] == FT_ACK else 1
@@ -745,7 +797,7 @@ def main(argv=None):
             return run_config(ad, CONFIG_TIMESTAMP, 1 if args.state == "on" else 0, args.timeout,
                               "timestamp " + args.state)
         if args.cmd == "mode":
-            return run_config(ad, CONFIG_MODE, args.value, args.timeout, "mode %d" % args.value)
+            return cmd_mode(ad, args.value, args.timeout)
         if args.cmd == "baud":
             rate = BAUD_CODES[args.rate]
             # Check first: once the adapter has switched, the port must follow
