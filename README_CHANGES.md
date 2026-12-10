@@ -7,8 +7,11 @@ tagged, rename **Unreleased** to the version and date, and start a new
 
 ## Unreleased
 
-## v26.12.35 - 2026-12-10
+## v26.12.37 - 2026-12-10
 
+- Windows: the driver exports the CANAL functions. The packages of v26.09.85 and v26.12.11 exported none, so no program could use them
+- Linux x64: the packages are built on Debian 12. Those of v26.12.11 needed glibc 2.42, which for example Debian 13 does not have
+- CI loads the built driver on Windows and Linux x64 and checks its functions (`scripts/check-driver.py`)
 - `CanalGetDriverInfo()` returns plain XML, as the CANAL specification says, instead of base64 that VSCP Works could not read
 - Driver information: corrected the baud rate codes (230400 to 1000000 and 9600 had the wrong code) and loopback mode, and replaced dead help links. `src/common/driverinfo.h` is generated from the XML files, and a test checks the codes against the driver
 - Replaced the dead links to the Frankfurt RS-232 product page in README.md
