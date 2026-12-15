@@ -59,3 +59,6 @@ vscpl1drv-can4vscp.so.*
 # Python
 __pycache__/
 *.pyc
+
+# PDF manual made locally (docs tools/make-pdf.mjs)
+/docs/vscpl1drv-can4vscp.pdf
