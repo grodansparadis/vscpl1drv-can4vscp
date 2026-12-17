@@ -1326,7 +1326,8 @@ CCan4VSCPObj::writeMsgBlocking(canalMsg *pMsg, uint32_t Timeout)
 #ifdef WIN32
     ResetEvent(m_transmitDataPutEvent);
 
-    res = WaitForSingleObject(m_transmitDataPutEvent, Timeout);
+    // CANAL: a timeout of 0 waits forever
+    res = WaitForSingleObject(m_transmitDataPutEvent, Timeout ? Timeout : INFINITE);
 
     if (res == WAIT_TIMEOUT) {
       return CANAL_ERROR_TIMEOUT;
@@ -1335,7 +1336,8 @@ CCan4VSCPObj::writeMsgBlocking(canalMsg *pMsg, uint32_t Timeout)
       return CANAL_ERROR_GENERIC;
     }
 #else
-    res = semaphoreTimedWait(&m_transmitDataPutSem, Timeout);
+    // CANAL: a timeout of 0 waits forever (UINT32_MAX ms is 49 days)
+    res = semaphoreTimedWait(&m_transmitDataPutSem, Timeout ? Timeout : UINT32_MAX);
     if (0 != res) {
       return (EAGAIN == errno) ? CANAL_ERROR_TIMEOUT : CANAL_ERROR_GENERIC;
     }
@@ -1440,7 +1442,8 @@ CCan4VSCPObj::readMsgBlocking(canalMsg *pMsg, uint32_t timeout)
   // Yes we block if in queue is empty
   if (0 == m_receiveList.nCount) {
 #ifdef WIN32
-    res = WaitForSingleObject(m_receiveDataEvent, timeout);
+    // CANAL: a timeout of 0 waits forever
+    res = WaitForSingleObject(m_receiveDataEvent, timeout ? timeout : INFINITE);
 
     if (res == WAIT_TIMEOUT) {
       return CANAL_ERROR_TIMEOUT;
@@ -1449,7 +1452,8 @@ CCan4VSCPObj::readMsgBlocking(canalMsg *pMsg, uint32_t timeout)
       return CANAL_ERROR_GENERIC;
     }
 #else
-    res = semaphoreTimedWait(&m_receiveDataSem, timeout);
+    // CANAL: a timeout of 0 waits forever (UINT32_MAX ms is 49 days)
+    res = semaphoreTimedWait(&m_receiveDataSem, timeout ? timeout : UINT32_MAX);
     if ((0 != res) && (EAGAIN == errno)) {
       return CANAL_ERROR_TIMEOUT;
     }

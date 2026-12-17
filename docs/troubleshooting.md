@@ -95,9 +95,12 @@ replacing the port with the port you want to use. If this solve the problem you 
 
 The right way to accomplished this is by adding the user to the "dialout" group. Like this
 
-´´´bash
-sudo adduser vscp dialout
-´´´
+```bash
+sudo usermod -a -G dialout vscp
+sudo systemctl restart vscpd
+```
+
+For your own user (VSCP Works, vscp-cli) use `sudo usermod -a -G dialout $USER` and log out and in again.
 Even another method is to create udev rule that allow users access to the ports. Create a file _/etc/udev/rules.d/50-myusb.rules_ and add
 
 ```bash

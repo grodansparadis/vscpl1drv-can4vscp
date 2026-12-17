@@ -30,7 +30,7 @@ cpack only if you wnt to build install packages
 
 Depending on which user you run the VSCP daemon as you may have to give the vscp daemon read/write access to the serial port where the CAN4VSCP adapter is connected to (ttyS0, ttyS1, ttyUSB0, ttyUSB1....). 
 
-The VSCP daemon is by default running as the user _vscp_ and a serial adapter usually have read/write access to a group called _dialout_ so we need to add the _vscp_ user to this group. This we can do with
+> **Important.** The VSCP daemon runs as the user _vscp_, and serial ports are usually readable and writable only by the group _dialout_, so the _vscp_ user must be added to that group or the driver cannot open the port. This we can do with
 
 ```bash
 sudo usermod -a -G dialout vscp
@@ -41,10 +41,10 @@ now restart the VSCP daemon with
 sudo systemctl restart vscpd
 ```
 
-Another method is to define a rule for USB serial adapters. You do this by adding a rule file to _/etc/dev/rules.d_
+Another method is to define a rule for USB serial adapters. You do this by adding a rule file to _/etc/udev/rules.d_
 
 ```bash
-cd /etc/uidev/rules.d
+cd /etc/udev/rules.d
 sudo touch  50-myusb.rules
 sudo vim 50-myusb.rules 
 ```

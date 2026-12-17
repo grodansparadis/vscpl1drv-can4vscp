@@ -81,31 +81,36 @@ Tests on Windows and Linux have been done on a Windows 10 machine and on a Ubunt
 
 ### Typical settings for VSCP daemon config for Linux
 
-```xml
-<!-- The can4vscp driver -->
-<driver enable="true"
-        name="can4vscp"
-        config="/dev/ttyUSB0"
-        flags="0"
-        translation="0x02"
-        path="/var/lib/vscp/drivers/level1/vscpl1drv-can4vscp.so"
-        guid="FF:FF:FF:FF:FF:FF:FF:F5:01:00:00:00:00:00:00:02"
-/>
+The entry in `drivers.level1` of the [VSCP daemon's](https://github.com/grodansparadis/vscp-tcpip-daemon) `/etc/vscp/vscpd.json`:
+
+```json
+{
+  "enable": true,
+  "name": "can4vscp",
+  "config": "/dev/ttyUSB0",
+  "flags": 0,
+  "translation": 2,
+  "path": "/var/lib/vscp/drivers/level1/vscpl1drv-can4vscp.so",
+  "guid": "FF:FF:FF:FF:FF:FF:FF:F5:01:00:00:00:00:00:00:00"
+}
 ```
+
+Remember to give the daemon's user access to the serial port (see [Important on Linux](README.md#important-on-linux-access-to-the-serial-port)). Leave the last two bytes of the GUID zero: they hold the nickname of each node.
 
 ### Typical settings for VSCP daemon config for Windows
 
-```xml
-<!-- The can4vscp driver -->
-<driver enable="true"
-        name="can4vscp"
-        config="com1"
-        flags="0"
-        translation="0x02"
-        path="/program files/vscpd/drivers/level1/vscpl1drv-can4vscp.so"
-        guid="FF:FF:FF:FF:FF:FF:FF:F5:01:00:00:00:00:00:00:02"
-/>
+```json
+{
+  "enable": true,
+  "name": "can4vscp",
+  "config": "COM1",
+  "flags": 0,
+  "translation": 2,
+  "path": "C:\\ProgramData\\vscp\\drivers\\level1\\vscpl1drv-can4vscp.dll",
+  "guid": "FF:FF:FF:FF:FF:FF:FF:F5:01:00:00:00:00:00:00:00"
+}
 ```
+
 
 ## Flags
 

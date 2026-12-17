@@ -7,6 +7,9 @@ tagged, rename **Unreleased** to the version and date, and start a new
 
 ## Unreleased
 
+- CanalBlockingSend and CanalBlockingReceive: a timeout of 0 waits forever, as CANAL specifies (it returned at once)
+- Docs: an "Important on Linux" section: the user that runs the VSCP daemon (vscp) must be in the dialout group, and how to add it; the daemon configuration examples are JSON (they were the old XML)
+
 ## v26.12.37 - 2026-12-10
 
 - Windows: the driver exports the CANAL functions. The packages of v26.09.85 and v26.12.11 exported none, so no program could use them
