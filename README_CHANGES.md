@@ -7,6 +7,7 @@ tagged, rename **Unreleased** to the version and date, and start a new
 
 ## Unreleased
 
+- Build against vscp master 895b7918f: the serial port is opened with O_NOCTTY, so unplugging the adapter no longer sends SIGHUP to the program that loaded the driver (it stopped the VSCP daemon)
 - CanalBlockingSend and CanalBlockingReceive: a timeout of 0 waits forever, as CANAL specifies (it returned at once)
 - Docs: an "Important on Linux" section: the user that runs the VSCP daemon (vscp) must be in the dialout group, and how to add it; the daemon configuration examples are JSON (they were the old XML)
 
