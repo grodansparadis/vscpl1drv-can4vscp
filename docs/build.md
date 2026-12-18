@@ -59,28 +59,32 @@ to the file and reboot the machine. Note that this gives read/write permissions 
 
 Even another solution is to run the VSCP daemon as root user but this is not recommended for security reasons.
 
-## Install the driver on Linux using vscp private repository
+## Install with apt
 
-**Warning !!!** *Currently this is very much experimental*
-
-```bash
-wget -O - http://apt.vscp.org/apt.vscp.org.gpg.key | sudo apt-key add -
-```
-
-then add
+Released packages (`vscpl1drv-can4vscp`) are served by the signed VSCP apt repository
+[apt.vscp.org](https://apt.vscp.org), for Debian and Raspberry Pi OS (bullseye, bookworm and trixie) and Ubuntu (jammy and noble).
+Add the repository once:
 
 ```bash
-deb http://apt.vscp.org/debian buster main
-deb http://apt.vscp.org/debian eoan main
+curl -fsSL https://apt.vscp.org/vscp-archive-keyring.gpg \
+  | sudo tee /usr/share/keyrings/vscp-archive-keyring.gpg >/dev/null
+. /etc/os-release
+echo "deb [signed-by=/usr/share/keyrings/vscp-archive-keyring.gpg] https://apt.vscp.org/ $VERSION_CODENAME main" \
+  | sudo tee /etc/apt/sources.list.d/vscp.list
+sudo apt update
 ```
 
-to the file
+then install with
 
 ```bash
-/etc/apt/sources.list
+sudo apt install vscpl1drv-can4vscp
 ```
 
-replace **eoan** with the os-release you have installed and **debian** to *debian*, *ubuntu* or *raspbian*
+and `sudo apt upgrade` brings new releases. Not every release is built for
+every distribution and architecture: if apt does not find the package or the
+newest version, take it from the
+[releases page](https://github.com/grodansparadis/vscpl1drv-can4vscp/releases). See the
+[VSCP apt repository](https://github.com/grodansparadis/vscp/wiki/VSCP-apt-repository) wiki page for more.
 
 ## Install the driver on Windows
 Install using the binary install file in the release section.
