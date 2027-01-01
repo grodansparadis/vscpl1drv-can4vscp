@@ -501,7 +501,7 @@ The vscpd source code may be downloaded from <https://github.com/grodansparadis/
 
 ----
 
-Copyright © 2000-2026 Ake Hedman and contributors, [the VSCP project](https://www.vscp.org)
+Copyright © 2000-2027 Ake Hedman and contributors, [the VSCP project](https://www.vscp.org)
 
 ## Manual as PDF
 

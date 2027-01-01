@@ -1,5 +1,5 @@
 % VSCPL1DRV-CAN4VSCP(1) VSCP Level I can4vscp serial driver
-% Copyright (C) 2000-2026 Ake Hedman and contributors, [the VSCP project](https://www.vscp.org)
+% Copyright (C) 2000-2027 Ake Hedman and contributors, [the VSCP project](https://www.vscp.org)
 % January 10, 2020
 
 # NAME
@@ -176,7 +176,7 @@ The [manual](https://docs.vscp.org/vscpd/latest/#/) for vscpd contains full docu
 The can4vscp source code may be downloaded from [https://github.com/grodansparadis/vscpl1drv-logger]. 
 
 # COPYRIGHT
-Copyright 2000-2026 Åke Hedman, Grodans Paradis AB - MIT license.
+Copyright 2000-2027 Åke Hedman, Grodans Paradis AB - MIT license.
 
 # AUTHORS
 Åke Hedman, Grodans Paradis AB.
